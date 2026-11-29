@@ -322,11 +322,21 @@ async function saveTemplateExercises(sql, templateId, esercizi = []) {
   }
   if (!rows.length) return;
   // tutti gli esercizi in una query
-  await sql`
-    INSERT INTO workouttemplateexercises (templateid, nomeesercizio, serie, ripetizioni, descrizione, videourl, recupero, carico, orderindex, superserie)
-    SELECT ${templateId}::int, nome, serie, ripetizioni, descrizione, video, recupero, carico, pos, superserie
-    FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS x(nome text, serie int, ripetizioni text, descrizione text, video text, recupero text, carico text, pos int, superserie text)
-  `;
+  try {
+    await sql`
+      INSERT INTO workouttemplateexercises (templateid, nomeesercizio, serie, ripetizioni, descrizione, videourl, recupero, carico, orderindex, superserie)
+      SELECT ${templateId}::int, nome, serie, ripetizioni, descrizione, video, recupero, carico, pos, superserie
+      FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS x(nome text, serie int, ripetizioni text, descrizione text, video text, recupero text, carico text, pos int, superserie text)
+    `;
+  } catch (error) {
+    // migrazione 20261203 (superserie) non ancora applicata: gli esercizi si salvano comunque, senza superserie
+    if (!/superserie/.test(String(error?.message))) throw error;
+    await sql`
+      INSERT INTO workouttemplateexercises (templateid, nomeesercizio, serie, ripetizioni, descrizione, videourl, recupero, carico, orderindex)
+      SELECT ${templateId}::int, nome, serie, ripetizioni, descrizione, video, recupero, carico, pos
+      FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS x(nome text, serie int, ripetizioni text, descrizione text, video text, recupero text, carico text, pos int)
+    `;
+  }
 }
 
 // GET /workouts/templates/:id
@@ -349,9 +359,15 @@ app.post('/templates/:id{[0-9]+}/duplicate', async (c) => {
             ${source.durata_minuti}, ${source.durata_secondi}, ${source.endurance_json}, ${source.rpe_pianificato})
     RETURNING templateid
   `;
-  await saveTemplateExercises(sql, rows[0].templateid, source.esercizi.map((e) => ({
+  try {
+    await saveTemplateExercises(sql, rows[0].templateid, source.esercizi.map((e) => ({
     nome: e.nomeesercizio, serie: e.serie, ripetizioni: e.ripetizioni, carico: e.carico, recupero: e.recupero, descrizione: e.descrizione, videoUrl: e.videourl, superserie: e.superserie,
   })));
+  } catch (error) {
+    // senza esercizi la copia non serve: si elimina e si segnala l'errore
+    await sql`DELETE FROM workouttemplates WHERE templateid = ${rows[0].templateid}`;
+    throw error;
+  }
   return c.json(await getTemplate(sql, rows[0].templateid, user.userId), 201);
 });
 
