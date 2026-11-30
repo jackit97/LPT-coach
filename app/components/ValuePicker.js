@@ -10,6 +10,7 @@ function optionsFor(unit, field) {
   if (field === 'serie' || field === 'ripetizioni' || field === 'repeats' || unit === 'ripetizioni') return Array.from({ length: 100 }, (_, index) => String(index + 1));
   if (unit === 'm' || unit === 'metri') return Array.from({ length: 50 }, (_, index) => String((index + 1) * 100));
   if (unit === 'km' || unit === 'chilometri') return Array.from({ length: 84 }, (_, index) => String(0.5 + index * 0.5));
+  if (unit === 'calorie' || unit === 'kcal') return Array.from({ length: 100 }, (_, index) => String((index + 1) * 5));
   if (unit === 'min' || unit === 'minuti') return [...Array.from({ length: 59 }, (_, index) => `00:${String(index + 1).padStart(2, '0')}`), ...Array.from({ length: 180 }, (_, index) => String(index + 1))];
   return [];
 }
@@ -17,6 +18,7 @@ function optionsFor(unit, field) {
 function optionLabel(option, unit) {
   if (unit === 'm' || unit === 'metri') return `${option} m`;
   if (unit === 'km' || unit === 'chilometri') return `${option} km`;
+  if (unit === 'calorie' || unit === 'kcal') return `${option} kcal`;
   if (unit === 'min' || unit === 'minuti') return option.includes(':') ? `${option} (sec)` : `${option} min`;
   return option;
 }

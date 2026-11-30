@@ -6,8 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { colors, spacing, radius, typography, workoutTypeColors, statusColors } from '../theme';
 import RpeSelector from '../components/RpeSelector';
 import ExerciseSheet from '../components/ExerciseSheet';
-import SupersetTag, { supersetBorder } from '../components/SupersetTag';
-import { supersetInfo } from '../utils/superset';
+import SupersetTag, { inSuperset, renderWithSupersets } from '../components/SupersetTag';
 import { Ionicons } from '@expo/vector-icons';
 import { ZONE_COLORS, sportInfo, formatHMS, formatKm, performanceStatus } from '../utils/endurance';
 import LoadChart from '../components/LoadChart';
@@ -543,11 +542,19 @@ export default function WorkoutDetailScreen({ route, navigation }) {
 
       {workout.esercizi?.length > 0 && (
         <View style={styles.section}>
-          <Text style={typography.h3}>Esercizi</Text>
-          {workout.esercizi.map((ex, exIndex, list) => (
-            <Pressable key={ex.exercise_id} style={({ pressed }) => [styles.exerciseRow, supersetInfo(list)[exIndex] && supersetBorder, pressed && { opacity: 0.8 }]} onPress={() => setOpenExercise(ex)}>
-              <SupersetTag info={supersetInfo(list)[exIndex]} />
+          <Text style={typography.h3}>{workout.tipo === 'funzionale' ? 'Circuito' : 'Esercizi'}</Text>
+          {workout.tipo === 'funzionale' && (() => {
+            const rounds = Math.max(1, ...workout.esercizi.map((ex) => Number(ex.serie) || 1));
+            return <View style={styles.circuitBox}>
+              <Ionicons name="repeat" size={18} color={colors.primary} />
+              <Text style={styles.circuitText}>{rounds > 1 ? `Ripeti il circuito ${rounds} volte` : 'Circuito da fare 1 volta'}</Text>
+              <Text style={styles.circuitHint}>esercizi in sequenza</Text>
+            </View>;
+          })()}
+          {renderWithSupersets(workout.esercizi, (ex, exIndex, ss) => (
+            <Pressable key={ex.exercise_id} style={({ pressed }) => [styles.exerciseRow, ss && inSuperset(ss.first), pressed && { opacity: 0.8 }]} onPress={() => setOpenExercise(ex)}>
               <View style={styles.exerciseHeader}>
+                <SupersetTag info={ss} />
                 <Text style={[styles.exerciseName, { flex: 1 }]}>{ex.nome}</Text>
                 {/* video solo per gli allenamenti di pesistica/forza */}
                 {!!ex.video_url && workout.tipo !== 'endurance' && (
@@ -556,12 +563,12 @@ export default function WorkoutDetailScreen({ route, navigation }) {
                 <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
               </View>
               <Text style={styles.exerciseMeta}>
-                {[ex.serie && `${ex.serie} serie`, ex.ripetizioni && `${ex.ripetizioni} rip`, ex.carico, ex.recupero && `rec ${ex.recupero}`]
+                {[workout.tipo !== 'funzionale' && ex.serie && `${ex.serie} serie`, ex.ripetizioni && `${ex.ripetizioni} rip`, ex.carico, ex.recupero && `rec ${ex.recupero}`]
                   .filter(Boolean)
                   .join(' · ')}
               </Text>
               {!!ex.serie_eseguite_json && (() => { let list = []; try { list = JSON.parse(ex.serie_eseguite_json) || []; } catch { list = []; } return list.length ? (
-                <Text style={styles.setsDone} numberOfLines={1}>✓ Fatte: {list.map((set) => `${set.reps ?? '—'}×${set.kg ?? '—'}kg`).join(' · ')}</Text>
+                <Text style={styles.setsDone} numberOfLines={1}>✓ Fatte: {list.map((set) => `${set.reps ?? '—'}×${set.kg ?? 0}kg`).join(' · ')}</Text>
               ) : null; })()}
               {!!ex.note && <Text style={[styles.exerciseNote, workout.tipo !== 'endurance' && styles.gymNote]} numberOfLines={2}>{ex.note}</Text>}
               {!!ex.note_atleta && <Text style={styles.athleteNote} numberOfLines={1}>📝 {isCoach ? 'Nota atleta' : 'La mia nota'}: {ex.note_atleta}</Text>}
@@ -761,6 +768,9 @@ const styles = StyleSheet.create({
   detailLine: { ...typography.caption, marginTop: spacing.xs },
   stepRow: { backgroundColor: colors.surfaceAlt, borderRadius: radius.sm, padding: spacing.sm, marginTop: spacing.xs },
   stepTitle: { color: colors.text, fontWeight: '700', fontSize: 13 },
+  circuitBox: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexWrap: 'wrap', marginTop: spacing.sm, backgroundColor: colors.primaryLight, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  circuitText: { color: colors.primary, fontWeight: '800', fontSize: 15 },
+  circuitHint: { color: colors.textMuted, fontSize: 12 },
   exerciseRow: { backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, marginTop: spacing.sm, borderWidth: 1, borderColor: colors.border },
   exerciseHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   savedButton: { backgroundColor: '#ECFDF5' },

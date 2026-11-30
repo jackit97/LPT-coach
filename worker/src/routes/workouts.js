@@ -306,8 +306,16 @@ function templateFields(body) {
   };
 }
 
+// Prima si scrivono i nuovi esercizi e solo se il salvataggio riesce si tolgono i vecchi:
+// se qualcosa va storto l'allenamento resta com'era invece di rimanere senza esercizi.
 async function saveTemplateExercises(sql, templateId, esercizi = []) {
-  await sql`DELETE FROM workouttemplateexercises WHERE templateid = ${templateId}`;
+  const previous = (await sql`SELECT templateexerciseid FROM workouttemplateexercises WHERE templateid = ${templateId}`)
+    .map((row) => row.templateexerciseid);
+  await insertTemplateExercises(sql, templateId, esercizi);
+  if (previous.length) await sql`DELETE FROM workouttemplateexercises WHERE templateexerciseid = ANY(${previous})`;
+}
+
+async function insertTemplateExercises(sql, templateId, esercizi = []) {
   const text = (value, max) => (value === null || value === undefined || String(value).trim() === '' ? null : String(value).trim().slice(0, max));
   const rows = [];
   for (const exercise of esercizi) {

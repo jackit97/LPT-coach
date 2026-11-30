@@ -10,6 +10,7 @@ import DraggableList, { moveItem } from '../components/DraggableList';
 import ReorderHandle from '../components/ReorderHandle';
 import { Ionicons } from '@expo/vector-icons';
 import { linkedToNext, normalizeSupersets, supersetInfo, toggleSupersetLink, SUPERSET_COLOR } from '../utils/superset';
+import { EditorSupersetHeader, editorSegment } from '../components/SupersetTag';
 import { colors, spacing, radius, typography, workoutTypeColors } from '../theme';
 import { trimpFromRpe } from '../utils/endurance';
 
@@ -235,10 +236,11 @@ export default function WorkoutEditorScreen({ route, navigation }) {
           keyExtractor={(ex) => ex._key}
           onReorder={reorderExercise}
           renderItem={({ item: ex, index: idx, handleProps, moveUp, moveDown, dragging }) => (
-          <View style={[styles.exerciseCard, styles.exerciseRow, dragging && styles.exerciseDragging]}>
+          <View style={[styles.exerciseCard, styles.exerciseRow, editorSegment(supersetInfo(esercizi)[idx]), dragging && styles.exerciseDragging]}>
             <ReorderHandle handleProps={handleProps} moveUp={moveUp} moveDown={moveDown} />
             <View style={{ flex: 1 }}>
-            {supersetInfo(esercizi)[idx] && <Text style={styles.ssBadge}>Superserie {supersetInfo(esercizi)[idx].label}</Text>}
+            <EditorSupersetHeader info={supersetInfo(esercizi)[idx]} />
+            {supersetInfo(esercizi)[idx] && <Text style={styles.ssBadge}>{supersetInfo(esercizi)[idx].label}</Text>}
             <View style={styles.exerciseCardHeader}>
               <TextInput
                 value={ex.nome}
@@ -273,7 +275,7 @@ export default function WorkoutEditorScreen({ route, navigation }) {
             {idx < esercizi.length - 1 && (
               <Pressable style={[styles.ssToggle, linkedToNext(esercizi, idx) && styles.ssToggleOn]} onPress={() => toggleSuperset(idx)} accessibilityRole="checkbox" accessibilityState={{ checked: linkedToNext(esercizi, idx) }}>
                 <Ionicons name={linkedToNext(esercizi, idx) ? 'link' : 'link-outline'} size={16} color={linkedToNext(esercizi, idx) ? '#fff' : SUPERSET_COLOR} />
-                <Text style={[styles.ssToggleText, linkedToNext(esercizi, idx) && styles.ssToggleTextOn]}>{linkedToNext(esercizi, idx) ? 'In superserie con il successivo' : 'Superserie con il successivo'}</Text>
+                <Text style={[styles.ssToggleText, linkedToNext(esercizi, idx) && styles.ssToggleTextOn]}>{linkedToNext(esercizi, idx) ? 'Collegato al successivo · tocca per staccarlo' : 'Metti in superserie con il successivo'}</Text>
               </Pressable>
             )}
             </View>

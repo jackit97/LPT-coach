@@ -1,8 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import SupersetTag, { supersetBorder } from '../components/SupersetTag';
-import { supersetInfo } from '../utils/superset';
+import SupersetTag, { inSuperset, renderWithSupersets } from '../components/SupersetTag';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../api/client';
 import ExerciseSheet from '../components/ExerciseSheet';
@@ -82,10 +81,10 @@ export default function StrengthSheetDetailScreen({ route, navigation }) {
             )}
           </View>
           {!!String(day.note || '').trim() && <Text style={styles.dayNote}>{day.note}</Text>}
-          {day.esercizi.map((exercise, index) => (
-            <Pressable key={exercise.esercizioid || `${day.schedaid}-${index}`} style={({ pressed }) => [styles.exercise, supersetInfo(day.esercizi)[index] && supersetBorder, pressed && { opacity: 0.8 }]} onPress={() => setOpenExercise(exercise)}>
-              <SupersetTag info={supersetInfo(day.esercizi)[index]} />
+          {renderWithSupersets(day.esercizi, (exercise, index, ss) => (
+            <Pressable key={exercise.esercizioid || `${day.schedaid}-${index}`} style={({ pressed }) => [styles.exercise, ss && inSuperset(ss.first), pressed && { opacity: 0.8 }]} onPress={() => setOpenExercise(exercise)}>
               <View style={styles.exerciseHeader}>
+                <SupersetTag info={ss} />
                 <Text style={styles.exerciseName}>{exercise.nome}</Text>
                 {!!exercise.video_url && (
                   <View style={styles.playBadge}><Ionicons name="play" size={16} color="#fff" style={{ marginLeft: 2 }} /></View>

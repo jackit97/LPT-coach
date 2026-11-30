@@ -7,6 +7,7 @@ import ValuePicker from '../components/ValuePicker';
 import DraggableList, { moveItem } from '../components/DraggableList';
 import ReorderHandle from '../components/ReorderHandle';
 import { linkedToNext, normalizeSupersets, supersetInfo, toggleSupersetLink, SUPERSET_COLOR } from '../utils/superset';
+import { EditorSupersetHeader, editorSegment } from '../components/SupersetTag';
 import { Ionicons } from '@expo/vector-icons';
 import { useAthlete } from '../context/AthleteContext';
 import { colors, spacing, radius, typography } from '../theme';
@@ -202,10 +203,11 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         data={day.esercizi}
         keyExtractor={(exercise) => exercise.key}
         onReorder={(from, to) => reorderExercise(dayIndex, from, to)}
-        renderItem={({ item: exercise, index: exerciseIndex, handleProps, moveUp, moveDown, dragging }) => <View style={[styles.exercise, styles.exerciseRow, dragging && styles.exerciseDragging]}>
+        renderItem={({ item: exercise, index: exerciseIndex, handleProps, moveUp, moveDown, dragging }) => <View style={[styles.exercise, styles.exerciseRow, editorSegment(supersetInfo(day.esercizi)[exerciseIndex]), dragging && styles.exerciseDragging]}>
         <ReorderHandle handleProps={handleProps} moveUp={moveUp} moveDown={moveDown} />
         <View style={{ flex: 1 }}>
-        {supersetInfo(day.esercizi)[exerciseIndex] && <Text style={styles.ssBadge}>Superserie {supersetInfo(day.esercizi)[exerciseIndex].label}</Text>}
+        <EditorSupersetHeader info={supersetInfo(day.esercizi)[exerciseIndex]} />
+        {supersetInfo(day.esercizi)[exerciseIndex] && <Text style={styles.ssBadge}>{supersetInfo(day.esercizi)[exerciseIndex].label}</Text>}
         <View style={styles.exerciseTop}><Text style={styles.exerciseNumber}>{exerciseIndex + 1}</Text><View style={{ flex: 1 }}>
 <TextInput value={exercise.nome} onFocus={() => setExerciseSearch({ dayIndex, exerciseIndex, query: exercise.nome || '', results: [] })} onChangeText={(value) => updateExerciseName(dayIndex, exerciseIndex, value)} style={styles.input} placeholder="Cerca esercizio o scrivi manualmente" /></View><Pressable onPress={() => removeExercise(dayIndex, exerciseIndex)} hitSlop={8} style={styles.removeBtn} accessibilityLabel="Elimina esercizio"><Ionicons name="trash-outline" size={18} color={colors.danger} /></Pressable></View>
         {exerciseSearch.dayIndex === dayIndex && exerciseSearch.exerciseIndex === exerciseIndex && exerciseSearch.results.map((result) => <Pressable key={result.id} style={styles.suggestion} onPress={() => selectExercise(dayIndex, exerciseIndex, result)}><Text style={styles.suggestionText}>{result.nome}</Text></Pressable>)}
@@ -213,7 +215,7 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         <TextInput value={exercise.descrizione} onChangeText={(value) => updateExercise(dayIndex, exerciseIndex, 'descrizione', value)} style={styles.input} placeholder="Descrizione" />
         {exerciseIndex < day.esercizi.length - 1 && <Pressable style={[styles.ssToggle, linkedToNext(day.esercizi, exerciseIndex) && styles.ssToggleOn]} onPress={() => toggleSuperset(dayIndex, exerciseIndex)} accessibilityRole="checkbox" accessibilityState={{ checked: linkedToNext(day.esercizi, exerciseIndex) }}>
           <Ionicons name={linkedToNext(day.esercizi, exerciseIndex) ? 'link' : 'link-outline'} size={16} color={linkedToNext(day.esercizi, exerciseIndex) ? '#fff' : SUPERSET_COLOR} />
-          <Text style={[styles.ssToggleText, linkedToNext(day.esercizi, exerciseIndex) && styles.ssToggleTextOn]}>{linkedToNext(day.esercizi, exerciseIndex) ? 'In superserie con il successivo' : 'Superserie con il successivo'}</Text>
+          <Text style={[styles.ssToggleText, linkedToNext(day.esercizi, exerciseIndex) && styles.ssToggleTextOn]}>{linkedToNext(day.esercizi, exerciseIndex) ? 'Collegato al successivo · tocca per staccarlo' : 'Metti in superserie con il successivo'}</Text>
         </Pressable>}
         </View>
       </View>}

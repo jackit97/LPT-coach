@@ -41,8 +41,8 @@ app.post('/functional', roleCheck('personal_trainer'), async (c) => {
     const exercise = esercizi[index];
     if (!exercise?.nome) continue;
     await sql`
-      INSERT INTO calendar_workout_exercises (workout_id, nome, ripetizioni, carico, note, video_url, order_index)
-      VALUES (${inserted[0].workout_id}, ${exercise.nome}, ${exercise.ripetizioni || null}, ${exercise.carico || null}, ${exercise.note || null}, ${exercise.videoUrl || null}, ${index})
+      INSERT INTO calendar_workout_exercises (workout_id, nome, serie, ripetizioni, carico, note, video_url, order_index)
+      VALUES (${inserted[0].workout_id}, ${exercise.nome}, ${Math.min(Math.max(Math.round(Number(exercise.serie) || 1), 1), 50)}, ${exercise.ripetizioni || null}, ${exercise.carico || null}, ${exercise.note || null}, ${exercise.videoUrl || null}, ${index})
     `;
   }
   await notifyNewWorkout(sql, inserted[0], user.userId);
@@ -823,8 +823,10 @@ app.put('/exercises/:id{[0-9]+}/sets', async (c) => {
     if (Number.isFinite(n)) return n >= 0 && n <= max ? Math.round(n * 100) / 100 : null;
     return text.replace(/[^0-9a-zA-Zàèéìòù .,+\-–/x×"']/g, '').slice(0, 15) || null;
   };
+  // serie senza peso (es. a corpo libero): il carico vale 0 kg
   const clean = serie.slice(0, 30).map((set) => ({ reps: val(set?.reps, 500), kg: val(set?.kg, 1000), fatta: set?.fatta !== false }))
-    .filter((set) => set.reps !== null || set.kg !== null);
+    .filter((set) => set.reps !== null || set.kg !== null)
+    .map((set) => ({ ...set, kg: set.kg === null ? 0 : set.kg }));
   const rows = await sql`
     SELECT x.exercise_id, w.utenteid FROM calendar_workout_exercises x JOIN calendar_workouts w ON w.workout_id = x.workout_id
     WHERE x.exercise_id = ${id}

@@ -17,7 +17,7 @@ const plannedText = (value) => String(value ?? '').trim().slice(0, 15);
 const readSets = (json) => { try { const list = JSON.parse(json || '[]'); return Array.isArray(list) ? list : []; } catch { return []; } };
 function initialSets(exercise) {
   const saved = readSets(exercise?.serie_eseguite_json);
-  if (saved.length) return saved.map((set) => ({ reps: set.reps === null || set.reps === undefined ? '' : String(set.reps), kg: set.kg === null || set.kg === undefined ? '' : String(set.kg) }));
+  if (saved.length) return saved.map((set) => ({ reps: set.reps === null || set.reps === undefined ? '' : String(set.reps), kg: set.kg === null || set.kg === undefined ? '0' : String(set.kg) }));
   const count = Math.min(12, Math.max(1, Number(exercise?.serie) || 3));
   return Array.from({ length: count }, () => ({ reps: plannedText(exercise?.ripetizioni), kg: plannedText(exercise?.carico).replace(/\s*kg$/i, '') }));
 }

@@ -57,3 +57,17 @@ export function supersetInfo(list = []) {
 }
 
 export const SUPERSET_COLOR = '#8e44ad';
+export const SUPERSET_BG = '#FAF5FF';
+
+// Raggruppa la lista per la visualizzazione: esercizi singoli e blocchi di superserie (esercizi consecutivi collegati)
+export function groupSupersets(list = []) {
+  const groups = [];
+  list.forEach((item, index) => {
+    const previous = groups[groups.length - 1];
+    const linkedToPrevious = index > 0 && linkedToNext(list, index - 1);
+    if (linkedToPrevious && previous?.type === 'superset') { previous.items.push({ item, index }); return; }
+    if (linkedToNext(list, index)) { groups.push({ type: 'superset', letter: letterOf(item), items: [{ item, index }] }); return; }
+    groups.push({ type: 'single', item, index });
+  });
+  return groups;
+}

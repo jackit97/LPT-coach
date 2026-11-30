@@ -1,8 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, TextInput, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import SupersetTag, { supersetBorder } from '../components/SupersetTag';
-import { supersetInfo } from '../utils/superset';
+import SupersetTag, { inSuperset, renderWithSupersets } from '../components/SupersetTag';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../api/client';
 import { useAthlete } from '../context/AthleteContext';
@@ -43,7 +42,7 @@ function SetsTable({ sets, title = 'Serie eseguite' }) {
           <Text style={styles.setIndex}>{index + 1}ª</Text>
           <Text style={styles.setValue}>
             {set.reps !== null && set.reps !== undefined ? `${set.reps} rip` : set.secondi ? `${set.secondi}"` : '—'}
-            {set.kg !== null && set.kg !== undefined ? <Text style={styles.setKg}>  ×  {fmtKg(set.kg)}</Text> : null}
+            {(set.kg !== null && set.kg !== undefined) || (set.reps !== null && set.reps !== undefined) ? <Text style={styles.setKg}>  ×  {fmtKg(set.kg ?? 0)}</Text> : null}
           </Text>
           {set.fatta === false && <Text style={styles.setSkipped}>non fatta</Text>}
         </View>
@@ -122,14 +121,13 @@ export default function ReportDetailScreen({ route, navigation }) {
         </View>
       )}
 
-      {(report.esercizi || []).map((exercise, exIndex, list) => {
+      {renderWithSupersets(report.esercizi || [], (exercise, exIndex, ss) => {
         const prescribed = [exercise.serie && `${exercise.serie} serie`, exercise.ripetizioni && `${exercise.ripetizioni} rip`, exercise.carico, exercise.recupero && `rec ${exercise.recupero}`].filter(Boolean).join(' · ');
         const empty = !exercise.video_url && !exercise.dubbi && !exercise.note_atleta && !exercise.serie_eseguite?.length;
         return (
-          <View key={exercise.exercise_id} style={[styles.card, supersetInfo(list)[exIndex] && supersetBorder, empty && { opacity: 0.7 }]}>
-            <SupersetTag info={supersetInfo(list)[exIndex]} />
+          <View key={exercise.exercise_id} style={[styles.card, ss && inSuperset(ss.first), empty && { opacity: 0.7 }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <Ionicons name="barbell" size={18} color={colors.primary} />
+              {ss ? <SupersetTag info={ss} /> : <Ionicons name="barbell" size={18} color={colors.primary} />}
               <Text style={styles.exerciseName}>{exercise.nome}</Text>
             </View>
             {!!prescribed && <Text style={styles.prescribed}>Previsto: {prescribed}</Text>}

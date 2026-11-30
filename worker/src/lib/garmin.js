@@ -359,8 +359,63 @@ function weightKg(value) {
   return /lb|lbs|libbre/.test(text) ? Number((kg * 0.4536).toFixed(1)) : kg;
 }
 
+// Carico dei funzionali: "100 m", "5 min", "20 kcal" sono la durata del passo, non un peso
+function functionalAmount(value) {
+  const text = String(value ?? '').trim().toLowerCase();
+  const n = (match) => Number(String(match[1]).replace(',', '.'));
+  let match = text.match(/^([\d.,]+)\s*kcal$/);
+  if (match && n(match) > 0) return { durationType: 'CALORIES', durationValue: Math.round(n(match)) };
+  match = text.match(/^([\d.,]+)\s*min$/);
+  if (match && n(match) > 0) return { durationType: 'TIME', durationValue: Math.round(n(match) * 60) };
+  match = text.match(/^([\d.,]+)\s*m$/);
+  if (match && n(match) > 0) return { durationType: 'DISTANCE', durationValue: Math.round(n(match)), durationValueType: 'METER' };
+  return null;
+}
+
+/** Funzionale: il circuito (tutti gli esercizi in sequenza) ripetuto per il numero di giri */
+function buildCircuitWorkout(workout, exercises) {
+  const list = (exercises || []).filter((ex) => ex?.nome).slice(0, 45);
+  const rounds = Math.min(Math.max(...list.map((ex) => Math.round(Number(ex.serie) || 1)), 1), 50);
+  let order = 0;
+  const steps = [];
+  for (const ex of list) {
+    const amount = functionalAmount(ex.carico);
+    const timed = amount ? null : repsAsSeconds(ex.ripetizioni);
+    const reps = amount || timed ? null : firstNumber(ex.ripetizioni);
+    const rest = restSeconds(ex.recupero);
+    steps.push((stepOrder) => ({
+      ...emptyStep,
+      type: 'WorkoutStep',
+      stepOrder,
+      intensity: 'ACTIVE',
+      description: cleanText([ex.nome, ex.ripetizioni, ex.carico, ex.note].filter(Boolean).join(' · '), 512),
+      ...(amount || (timed ? { durationType: 'TIME', durationValue: timed }
+        : reps ? { durationType: 'REPS', durationValue: Math.round(reps) } : { durationType: 'OPEN', durationValue: null })),
+      targetType: 'OPEN',
+      ...matchExercise(ex.nome),
+    }));
+    if (rest) {
+      steps.push((stepOrder) => ({ ...emptyStep, type: 'WorkoutStep', stepOrder, intensity: 'REST', description: 'Recupero', durationType: 'TIME', durationValue: rest, targetType: 'OPEN' }));
+    }
+  }
+  if (!steps.length) return null;
+  let out;
+  if (rounds > 1) {
+    const repeat = { ...emptyStep, type: 'WorkoutRepeatStep', stepOrder: (order += 1), repeatType: 'REPEAT_UNTIL_STEPS_CMPLT', repeatValue: rounds, intensity: 'ACTIVE', skipLastRestStep: false, steps: [] };
+    for (const make of steps) repeat.steps.push(make((order += 1)));
+    out = [repeat];
+  } else {
+    out = steps.map((make) => make((order += 1)));
+  }
+  return wrapWorkout(workout, 'STRENGTH_TRAINING', out);
+}
+
 /** Allenamento di forza/funzionale (esercizi del calendario) -> workout STRENGTH_TRAINING */
 export function buildStrengthWorkout(workout, exercises) {
+  if (workout?.tipo === 'funzionale') {
+    const circuit = buildCircuitWorkout(workout, exercises);
+    if (circuit) return circuit;
+  }
   let order = 0;
   const out = [];
   for (const ex of exercises || []) {

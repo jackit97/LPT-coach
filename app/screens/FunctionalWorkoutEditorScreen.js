@@ -10,7 +10,7 @@ import DraggableList, { moveItem } from '../components/DraggableList';
 import ReorderHandle from '../components/ReorderHandle';
 import { colors, spacing, radius, typography } from '../theme';
 
-const UNITS = ['ripetizioni', 'metri', 'minuti'];
+const UNITS = ['ripetizioni', 'metri', 'minuti', 'calorie'];
 let keySeq = 0;
 const withKey = (exercise) => ({ ...exercise, _key: `f${Date.now()}-${keySeq += 1}` });
 const emptyExercise = () => withKey({ nome: '', amount: '', unit: 'ripetizioni', note: '' });
@@ -26,6 +26,8 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
   const [search, setSearch] = useState({ index: null, query: '', results: [] });
   const [saving, setSaving] = useState(false);
   const [unitPickerIndex, setUnitPickerIndex] = useState(null);
+  // giri del circuito: quante volte ripetere tutta la sequenza di esercizi (salvato come serie di ogni esercizio)
+  const [rounds, setRounds] = useState('1');
   // Modalita' libreria: allenamento standard senza atleta ne' data
   const libraryTemplateId = route.params?.libraryTemplateId || null;
   const libraryMode = !!route.params?.libraryMode || !!libraryTemplateId;
@@ -41,11 +43,14 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
         const load = String(e.carico || '');
         const meters = load.match(/^([\d.,]+)\s*m$/i);
         const minutesMatch = load.match(/^([\d.,]+)\s*min$/i);
+        const kcal = load.match(/^([\d.,]+)\s*kcal$/i);
+        if (kcal) return withKey({ nome: e.nomeesercizio, amount: kcal[1], unit: 'calorie', note: e.descrizione || '' });
         if (meters) return withKey({ nome: e.nomeesercizio, amount: meters[1], unit: 'metri', note: e.descrizione || '' });
         if (minutesMatch) return withKey({ nome: e.nomeesercizio, amount: minutesMatch[1], unit: 'minuti', note: e.descrizione || '' });
         return withKey({ nome: e.nomeesercizio, amount: e.ripetizioni || '', unit: 'ripetizioni', note: e.descrizione || '' });
       });
       setExercises(list.length ? list : [emptyExercise()]);
+      setRounds(String(Math.max(1, ...(template.esercizi || []).map((e) => Number(e.serie) || 1))));
     }).catch(() => Alert.alert('Errore', 'Impossibile caricare l\'allenamento della libreria'));
   }, [libraryTemplateId]);
 
@@ -61,7 +66,8 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
 
   const updateExercise = (index, field, value) => setExercises((current) => current.map((exercise, exerciseIndex) => exerciseIndex === index ? { ...exercise, [field]: value } : exercise));
   const selectExercise = (index, result) => { updateExercise(index, 'nome', result.nome); setSearch({ index: null, query: '', results: [] }); };
-  const exercisePayload = () => exercises.filter((exercise) => exercise.nome).map((exercise) => ({ nome: exercise.nome, ripetizioni: exercise.unit === 'ripetizioni' ? exercise.amount : null, carico: exercise.unit === 'metri' ? `${exercise.amount} m` : exercise.unit === 'minuti' ? `${exercise.amount} min` : null, note: exercise.note }));
+  const unitSuffix = { metri: 'm', minuti: 'min', calorie: 'kcal' };
+  const exercisePayload = () => exercises.filter((exercise) => exercise.nome).map((exercise) => ({ nome: exercise.nome, serie: Math.max(1, Number(rounds) || 1), ripetizioni: exercise.unit === 'ripetizioni' ? exercise.amount : null, carico: unitSuffix[exercise.unit] && String(exercise.amount || '').trim() ? `${exercise.amount} ${unitSuffix[exercise.unit]}` : null, note: exercise.note }));
   const save = async () => {
     if (libraryMode) {
       if (!title.trim()) return Alert.alert('Errore', 'Il titolo è obbligatorio');
@@ -93,7 +99,14 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
     <Text style={styles.label}>Intensità pianificata (RPE)</Text><RpeSelector value={rpe} onChange={setRpe} />
     {!!duration && <Text style={styles.loadHint}>Carico stimato: {trimpFromRpe(duration, rpe)} TRIMP</Text>}
     <Text style={styles.label}>Descrizione</Text><TextInput value={description} onChangeText={setDescription} style={[styles.input, styles.area]} multiline placeholder="Descrizione" />
-    <View style={styles.sectionHeader}><Text style={typography.h3}>Esercizi</Text></View>
+    <View style={styles.sectionHeader}><Text style={typography.h3}>Esercizi del circuito</Text></View>
+    <View style={styles.roundsRow}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.roundsLabel}>Giri del circuito</Text>
+        <Text style={styles.roundsHint}>Quante volte ripetere tutta la sequenza di esercizi</Text>
+      </View>
+      <ValuePicker value={rounds} field="repeats" label="Giri del circuito" onChange={(value) => setRounds(String(Math.max(1, Number(value) || 1)))} style={styles.roundsPicker} />
+    </View>
     {exercises.length > 1 && <Text style={styles.loadHint}>Trascina ≡ (o usa le frecce) per cambiare l'ordine</Text>}
     <DraggableList
       data={exercises}
@@ -115,4 +128,4 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
   </ScrollView>;
 }
 
-const styles = StyleSheet.create({ addExerciseBtn: { marginTop: spacing.sm, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.md, alignItems: 'center', backgroundColor: colors.primaryLight },   addExerciseText: { color: colors.primary, fontWeight: '800', fontSize: 15 },  screen: { flex: 1, backgroundColor: colors.bg }, content: { padding: spacing.lg, paddingBottom: spacing.xxl }, label: { ...typography.caption, marginTop: spacing.md, marginBottom: spacing.xs }, input: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, backgroundColor: colors.surface }, area: { minHeight: 70, textAlignVertical: 'top' }, loadHint: { ...typography.caption, marginTop: spacing.xs, fontWeight: '700' }, sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: spacing.xl, marginBottom: spacing.sm }, addLink: { color: colors.primary, fontWeight: '700' }, exercise: { backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: spacing.sm, marginBottom: spacing.sm }, exerciseHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, exerciseName: { flex: 1, minWidth: 0 }, suggestion: { padding: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, suggestionText: { color: colors.text, fontWeight: '600' }, row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, amount: { flex: 1, minWidth: 0 }, unitButton: { width: 110 }, unit: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, backgroundColor: colors.surface }, remove: { color: colors.danger, fontSize: 12, fontWeight: '700' }, modalOverlay: { flex: 1, backgroundColor: '#0006', justifyContent: 'center', padding: spacing.xl }, modalCard: { backgroundColor: colors.surface, borderRadius: radius.md, overflow: 'hidden' }, option: { padding: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border }, optionText: { color: colors.text, fontWeight: '600' }, actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xl }, cancel: { flex: 1, padding: spacing.md, alignItems: 'center', backgroundColor: colors.surfaceAlt, borderRadius: radius.md }, save: { flex: 1, padding: spacing.md, alignItems: 'center', backgroundColor: colors.primary, borderRadius: radius.md }, saveText: { color: '#fff', fontWeight: '700' } });
+const styles = StyleSheet.create({ roundsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.primaryLight, borderRadius: radius.md, padding: spacing.sm, marginBottom: spacing.sm }, roundsLabel: { fontWeight: '800', color: colors.primary }, roundsHint: { ...typography.caption }, roundsPicker: { width: 90 }, addExerciseBtn: { marginTop: spacing.sm, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.md, alignItems: 'center', backgroundColor: colors.primaryLight },   addExerciseText: { color: colors.primary, fontWeight: '800', fontSize: 15 },  screen: { flex: 1, backgroundColor: colors.bg }, content: { padding: spacing.lg, paddingBottom: spacing.xxl }, label: { ...typography.caption, marginTop: spacing.md, marginBottom: spacing.xs }, input: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, backgroundColor: colors.surface }, area: { minHeight: 70, textAlignVertical: 'top' }, loadHint: { ...typography.caption, marginTop: spacing.xs, fontWeight: '700' }, sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: spacing.xl, marginBottom: spacing.sm }, addLink: { color: colors.primary, fontWeight: '700' }, exercise: { backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: spacing.sm, marginBottom: spacing.sm }, exerciseHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, exerciseName: { flex: 1, minWidth: 0 }, suggestion: { padding: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, suggestionText: { color: colors.text, fontWeight: '600' }, row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, amount: { flex: 1, minWidth: 0 }, unitButton: { width: 110 }, unit: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, backgroundColor: colors.surface }, remove: { color: colors.danger, fontSize: 12, fontWeight: '700' }, modalOverlay: { flex: 1, backgroundColor: '#0006', justifyContent: 'center', padding: spacing.xl }, modalCard: { backgroundColor: colors.surface, borderRadius: radius.md, overflow: 'hidden' }, option: { padding: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border }, optionText: { color: colors.text, fontWeight: '600' }, actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xl }, cancel: { flex: 1, padding: spacing.md, alignItems: 'center', backgroundColor: colors.surfaceAlt, borderRadius: radius.md }, save: { flex: 1, padding: spacing.md, alignItems: 'center', backgroundColor: colors.primary, borderRadius: radius.md }, saveText: { color: '#fff', fontWeight: '700' } });
