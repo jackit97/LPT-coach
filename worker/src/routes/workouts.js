@@ -9,6 +9,7 @@ import { hrToZone } from '../lib/trainingLoad.js';
 import { exercisesFromFileSets } from '../lib/strengthAnalysis.js';
 
 // Superserie: lettera del gruppo (A, B, ...) condivisa dagli esercizi da eseguire di seguito
+const warmup = (value) => value === true || value === 'true' || value === 1;
 const superset = (value) => (value ? String(value).trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || null : null);
 
 const app = new Hono();
@@ -173,9 +174,9 @@ async function insertWorkoutFromSnapshot(sql, coachId, utenteId, data, snap) {
   for (let i = 0; i < (snap.esercizi || []).length; i += 1) {
     const ex = snap.esercizi[i];
     await sql`
-      INSERT INTO calendar_workout_exercises (workout_id, nome, serie, ripetizioni, carico, recupero, note, video_url, order_index, superserie)
+      INSERT INTO calendar_workout_exercises (workout_id, nome, serie, ripetizioni, carico, recupero, note, video_url, order_index, superserie, riscaldamento)
       VALUES (${workout.workout_id}, ${ex.nome}, ${ex.serie || null}, ${ex.ripetizioni || null}, ${ex.carico || null},
-        ${ex.recupero || null}, ${ex.note || null}, ${ex.video_url || null}, ${i}, ${superset(ex.superserie)})
+        ${ex.recupero || null}, ${ex.note || null}, ${ex.video_url || null}, ${i}, ${superset(ex.superserie)}, ${warmup(ex.riscaldamento)})
     `;
   }
   return workout;
@@ -236,9 +237,9 @@ app.post('/templates/from-workout/:id', async (c) => {
     const ex = snap.esercizi[i];
     await sql`
       INSERT INTO workouttemplateexercises
-        (templateid, nomeesercizio, serie, ripetizioni, descrizione, videourl, recupero, carico, orderindex, superserie)
+        (templateid, nomeesercizio, serie, ripetizioni, descrizione, videourl, recupero, carico, orderindex, superserie, riscaldamento)
       VALUES (${templateId}, ${ex.nome}, ${ex.serie || null}, ${ex.ripetizioni || null}, ${ex.note || null},
-        ${ex.video_url || null}, ${ex.recupero || null}, ${ex.carico || null}, ${i}, ${superset(ex.superserie)})
+        ${ex.video_url || null}, ${ex.recupero || null}, ${ex.carico || null}, ${i}, ${superset(ex.superserie)}, ${warmup(ex.riscaldamento)})
     `;
   }
   return c.json(await getTemplate(sql, templateId, user.userId), 201);
@@ -262,9 +263,9 @@ app.post('/templates/from-sheet/:schedaid', async (c) => {
   for (let i = 0; i < exercises.length; i += 1) {
     const ex = exercises[i];
     await sql`
-      INSERT INTO workouttemplateexercises (templateid, nomeesercizio, serie, ripetizioni, descrizione, videourl, recupero, orderindex, superserie)
+      INSERT INTO workouttemplateexercises (templateid, nomeesercizio, serie, ripetizioni, descrizione, videourl, recupero, orderindex, superserie, riscaldamento)
       VALUES (${templateId}, ${ex.nomeesercizio}, ${ex.serie || null}, ${ex.ripetizioni || null}, ${ex.descrizione || ex.noteutente || null},
-        ${ex.videourl || null}, ${ex.recupero || null}, ${i}, ${superset(ex.superserie)})
+        ${ex.videourl || null}, ${ex.recupero || null}, ${i}, ${superset(ex.superserie)}, ${warmup(ex.riscaldamento)})
     `;
   }
   return c.json(await getTemplate(sql, templateId, user.userId), 201);
@@ -325,20 +326,20 @@ async function insertTemplateExercises(sql, templateId, esercizi = []) {
     rows.push({
       nome, serie: Number.isFinite(serie) && serie > 0 ? Math.min(serie, 100) : null, ripetizioni: text(exercise.ripetizioni, 50),
       descrizione: exercise.descrizione ?? exercise.note ?? null, video: text(exercise.videoUrl || exercise.video_url, 255),
-      recupero: text(exercise.recupero, 50), carico: text(exercise.carico, 50), pos: rows.length, superserie: superset(exercise.superserie),
+      recupero: text(exercise.recupero, 50), carico: text(exercise.carico, 50), pos: rows.length, superserie: superset(exercise.superserie), riscaldamento: warmup(exercise.riscaldamento),
     });
   }
   if (!rows.length) return;
   // tutti gli esercizi in una query
   try {
     await sql`
-      INSERT INTO workouttemplateexercises (templateid, nomeesercizio, serie, ripetizioni, descrizione, videourl, recupero, carico, orderindex, superserie)
-      SELECT ${templateId}::int, nome, serie, ripetizioni, descrizione, video, recupero, carico, pos, superserie
-      FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS x(nome text, serie int, ripetizioni text, descrizione text, video text, recupero text, carico text, pos int, superserie text)
+      INSERT INTO workouttemplateexercises (templateid, nomeesercizio, serie, ripetizioni, descrizione, videourl, recupero, carico, orderindex, superserie, riscaldamento)
+      SELECT ${templateId}::int, nome, serie, ripetizioni, descrizione, video, recupero, carico, pos, superserie, riscaldamento
+      FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS x(nome text, serie int, ripetizioni text, descrizione text, video text, recupero text, carico text, pos int, superserie text, riscaldamento boolean)
     `;
   } catch (error) {
-    // migrazione 20261203 (superserie) non ancora applicata: gli esercizi si salvano comunque, senza superserie
-    if (!/superserie/.test(String(error?.message))) throw error;
+    // migrazioni 20261203 (superserie) / 20261207 (riscaldamento) non ancora applicate: gli esercizi si salvano comunque
+    if (!/superserie|riscaldamento/.test(String(error?.message))) throw error;
     await sql`
       INSERT INTO workouttemplateexercises (templateid, nomeesercizio, serie, ripetizioni, descrizione, videourl, recupero, carico, orderindex)
       SELECT ${templateId}::int, nome, serie, ripetizioni, descrizione, video, recupero, carico, pos
@@ -369,7 +370,7 @@ app.post('/templates/:id{[0-9]+}/duplicate', async (c) => {
   `;
   try {
     await saveTemplateExercises(sql, rows[0].templateid, source.esercizi.map((e) => ({
-    nome: e.nomeesercizio, serie: e.serie, ripetizioni: e.ripetizioni, carico: e.carico, recupero: e.recupero, descrizione: e.descrizione, videoUrl: e.videourl, superserie: e.superserie,
+    nome: e.nomeesercizio, serie: e.serie, ripetizioni: e.ripetizioni, carico: e.carico, recupero: e.recupero, descrizione: e.descrizione, videoUrl: e.videourl, superserie: e.superserie, riscaldamento: e.riscaldamento === true,
   })));
   } catch (error) {
     // senza esercizi la copia non serve: si elimina e si segnala l'errore
@@ -449,7 +450,7 @@ function templateSnapshot(template, titolo) {
     rpe: template.rpe_pianificato,
     esercizi: template.esercizi.map((e) => ({
       nome: e.nomeesercizio, serie: e.serie, ripetizioni: e.ripetizioni, carico: e.carico,
-      recupero: e.recupero, note: e.descrizione, video_url: e.videourl, superserie: e.superserie || null,
+      recupero: e.recupero, note: e.descrizione, video_url: e.videourl, superserie: e.superserie || null, riscaldamento: e.riscaldamento === true,
     })),
     endurance,
   };

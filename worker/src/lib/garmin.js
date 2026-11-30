@@ -420,7 +420,7 @@ export function buildStrengthWorkout(workout, exercises) {
   const out = [];
   for (const ex of exercises || []) {
     if (!ex?.nome) continue;
-    if (order >= 95) break; // limite Garmin: 100 step per allenamento
+    if (order >= 93) break; // limite Garmin: 100 step per allenamento
     const sets = Math.min(Math.max(Math.round(Number(ex.serie) || 1), 1), 20);
     const timed = repsAsSeconds(ex.ripetizioni);
     const reps = timed ? null : firstNumber(ex.ripetizioni);
@@ -449,6 +449,11 @@ export function buildStrengthWorkout(workout, exercises) {
       ...(rest ? { durationType: 'TIME', durationValue: rest } : { durationType: 'OPEN', durationValue: null }),
       targetType: 'OPEN',
     });
+    // serie di riscaldamento in piu' (switch del coach): stesso esercizio, senza carico, prima delle serie di lavoro
+    if (ex.riscaldamento === true) {
+      out.push({ ...work((order += 1)), intensity: 'WARMUP', description: cleanText(`Riscaldamento · ${ex.nome}`, 512), weightValue: null, weightDisplayUnit: null });
+      out.push(restStep((order += 1)));
+    }
     if (sets > 1) {
       const repeat = { ...emptyStep, type: 'WorkoutRepeatStep', stepOrder: (order += 1), repeatType: 'REPEAT_UNTIL_STEPS_CMPLT', repeatValue: sets, intensity: 'ACTIVE', skipLastRestStep: true, steps: [] };
       repeat.steps.push(work((order += 1)));

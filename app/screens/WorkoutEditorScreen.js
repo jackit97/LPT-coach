@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator, Alert, Switch } from 'react-native';
 import api from '../api/client';
 import ValuePicker from '../components/ValuePicker';
 import DateField from '../components/DateField';
@@ -56,7 +56,7 @@ export default function WorkoutEditorScreen({ route, navigation }) {
         setRpePianificato(template.rpe_pianificato ? String(template.rpe_pianificato) : '');
         setEsercizi((template.esercizi || []).map((e) => withKey({
           nome: e.nomeesercizio, serie: e.serie ?? '', ripetizioni: e.ripetizioni ?? '', carico: e.carico ?? '',
-          recupero: e.recupero ?? '', note: e.descrizione ?? '', video_url: e.videourl || '', superserie: e.superserie || null,
+          recupero: e.recupero ?? '', note: e.descrizione ?? '', video_url: e.videourl || '', superserie: e.superserie || null, riscaldamento: e.riscaldamento === true,
         })));
       })
       .catch(() => Alert.alert('Errore', 'Impossibile caricare l\'allenamento della libreria'))
@@ -138,7 +138,7 @@ export default function WorkoutEditorScreen({ route, navigation }) {
         rpePianificato: rpePianificato ? Number(rpePianificato) : null,
         esercizi: normalizeSupersets(esercizi.filter((e) => e.nome)).map((e) => ({
           nome: e.nome, serie: e.serie, ripetizioni: e.ripetizioni, carico: e.carico, recupero: e.recupero,
-          descrizione: e.note, videoUrl: e.video_url, superserie: e.superserie || null,
+          descrizione: e.note, videoUrl: e.video_url, superserie: e.superserie || null, riscaldamento: e.riscaldamento === true,
         })),
       };
       if (libraryTemplateId) await api.put(`/workouts/templates/${libraryTemplateId}`, payload);
@@ -263,6 +263,13 @@ export default function WorkoutEditorScreen({ route, navigation }) {
               <TextInput value={String(ex.recupero ?? '')} onChangeText={(v) => updateExercise(idx, 'recupero', v)} placeholder="Recupero" style={[styles.input, styles.quarter]} />
             </View>
             <TextInput value={ex.note ?? ''} onChangeText={(v) => updateExercise(idx, 'note', v)} placeholder="Note" style={styles.input} />
+            {tipo !== 'funzionale' && <View style={styles.warmupRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.warmupLabel}>Serie di riscaldamento</Text>
+            <Text style={styles.warmupHint}>Aggiunge 1 serie in più prima di quelle di lavoro (anche su Garmin)</Text>
+          </View>
+          <Switch value={!!ex.riscaldamento} onValueChange={(value) => updateExercise(idx, 'riscaldamento', value)} trackColor={{ true: colors.primary }} />
+        </View>}
             <OptionPicker
               title="Video tutorial"
               value={ex.video_url || ''}
@@ -298,6 +305,9 @@ export default function WorkoutEditorScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  warmupRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 4, marginBottom: spacing.xs },
+  warmupLabel: { fontSize: 13, fontWeight: '700', color: colors.text },
+  warmupHint: { ...typography.caption, fontSize: 11 },
   ssBadge: { alignSelf: 'flex-start', color: '#fff', backgroundColor: SUPERSET_COLOR, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, fontSize: 11, fontWeight: '800', marginBottom: 4, overflow: 'hidden' },
   ssToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderWidth: 1, borderColor: SUPERSET_COLOR, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, marginTop: spacing.xs },
   ssToggleOn: { backgroundColor: SUPERSET_COLOR },

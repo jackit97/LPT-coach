@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { colors, spacing, radius, typography, workoutTypeColors, statusColors } from '../theme';
 import RpeSelector from '../components/RpeSelector';
 import ExerciseSheet from '../components/ExerciseSheet';
+import ZoneChip from '../components/ZoneChip';
 import SupersetTag, { inSuperset, renderWithSupersets } from '../components/SupersetTag';
 import { Ionicons } from '@expo/vector-icons';
 import { ZONE_COLORS, sportInfo, formatHMS, formatKm, performanceStatus } from '../utils/endurance';
@@ -524,7 +525,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         <View style={styles.section}>
           <Text style={typography.h3}>Dettagli sessione</Text>
           <Pressable style={styles.fitButton} onPress={exportFit}><Text style={styles.fitButtonText}>Esporta workout Garmin (.FIT)</Text></Pressable>
-          {!!workout.endurance.zone && <Text style={styles.detailLine}>Zona: {workout.endurance.zone}</Text>}
+          {!!workout.endurance.zone && <View style={styles.zoneLine}><Text style={styles.detailLine}>Zona:</Text><ZoneChip zone={workout.endurance.zone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} /></View>}
           {!!workout.endurance.target && <Text style={styles.detailLine}>Obiettivo: {workout.endurance.target}</Text>}
           {!!workout.endurance.rpe_target && <Text style={styles.detailLine}>RPE obiettivo: {workout.endurance.rpe_target}</Text>}
           {!!workout.endurance.elevation_m && <Text style={styles.detailLine}>Dislivello: +{workout.endurance.elevation_m} m</Text>}
@@ -532,9 +533,12 @@ export default function WorkoutDetailScreen({ route, navigation }) {
           {!!workout.endurance.steps_text && <Text style={styles.paragraph}>{workout.endurance.steps_text}</Text>}
           {structuredSteps.map((step, index) => (
             <View key={index} style={styles.stepRow}>
-              <Text style={styles.stepTitle}>{step.type || `Fase ${index + 1}`} · {step.repeats || 1} x {step.meters ? `${step.meters} m` : (step.duration || 'durata libera')} {step.zone ? `· ${step.zone}` : ''}</Text>
+              <View style={styles.zoneLine}>
+                <Text style={styles.stepTitle}>{step.type || `Fase ${index + 1}`} · {step.repeats || 1} x {step.meters ? `${step.meters} m` : (step.duration || 'durata libera')}</Text>
+                <ZoneChip zone={step.zone} subzone={step.subzone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} />
+              </View>
               {!!step.notes && <Text style={styles.exerciseNote}>{step.notes}</Text>}
-              {(step.children || []).map((child, childIndex) => <View key={childIndex} style={{ marginTop: spacing.xs, marginLeft: spacing.md, paddingLeft: spacing.sm, borderLeftWidth: 2, borderLeftColor: colors.primary }}><Text style={styles.stepTitle}>{child.type || 'Sottofase'} · {child.repeats || 1} x {child.value || child.meters || child.duration || 'durata libera'} {child.unit || ''} {child.zone ? `· ${child.zone}` : ''}</Text>{!!child.notes && <Text style={styles.exerciseNote}>{child.notes}</Text>}</View>)}
+              {(step.children || []).map((child, childIndex) => <View key={childIndex} style={{ marginTop: spacing.xs, marginLeft: spacing.md, paddingLeft: spacing.sm, borderLeftWidth: 2, borderLeftColor: colors.primary }}><View style={styles.zoneLine}><Text style={styles.stepTitle}>{child.type || 'Sottofase'} · {child.repeats || 1} x {child.value || child.meters || child.duration || 'durata libera'} {child.unit || ''}</Text><ZoneChip zone={child.zone} subzone={child.subzone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} /></View>{!!child.notes && <Text style={styles.exerciseNote}>{child.notes}</Text>}</View>)}
             </View>
           ))}
         </View>
@@ -563,7 +567,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
                 <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
               </View>
               <Text style={styles.exerciseMeta}>
-                {[workout.tipo !== 'funzionale' && ex.serie && `${ex.serie} serie`, ex.ripetizioni && `${ex.ripetizioni} rip`, ex.carico, ex.recupero && `rec ${ex.recupero}`]
+                {[workout.tipo !== 'funzionale' && ex.serie && `${ex.serie} serie`, ex.riscaldamento === true && '+1 riscaldamento', ex.ripetizioni && `${ex.ripetizioni} rip`, ex.carico, ex.recupero && `rec ${ex.recupero}`]
                   .filter(Boolean)
                   .join(' · ')}
               </Text>
@@ -771,6 +775,7 @@ const styles = StyleSheet.create({
   circuitBox: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexWrap: 'wrap', marginTop: spacing.sm, backgroundColor: colors.primaryLight, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   circuitText: { color: colors.primary, fontWeight: '800', fontSize: 15 },
   circuitHint: { color: colors.textMuted, fontSize: 12 },
+  zoneLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   exerciseRow: { backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, marginTop: spacing.sm, borderWidth: 1, borderColor: colors.border },
   exerciseHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   savedButton: { backgroundColor: '#ECFDF5' },

@@ -9,6 +9,8 @@ import { executionsFor, reportFor } from './reports.js';
 import { buildStrengthAnalysis, nameKey } from '../lib/strengthAnalysis.js';
 
 // Superserie: lettera del gruppo (A, B, ...) condivisa dagli esercizi da eseguire di seguito
+// serie di riscaldamento in piu' (per Garmin): vero solo se impostato esplicitamente
+const warmup = (value) => value === true || value === 'true' || value === 1;
 const superset = (value) => (value ? String(value).trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || null : null);
 
 const app = new Hono();
@@ -73,9 +75,9 @@ async function syncSourceWorkouts(sql, utenteId, includeStrength) {
 
   if (includeStrength) await sql`
     INSERT INTO calendar_workout_exercises
-      (workout_id, nome, serie, ripetizioni, note, video_url, recupero, superserie, order_index)
+      (workout_id, nome, serie, ripetizioni, note, video_url, recupero, superserie, riscaldamento, order_index)
     SELECT w.workout_id, e.nomeesercizio, e.serie, e.ripetizioni, e.noteutente, e.videourl,
-           e.recupero, e.superserie, ROW_NUMBER() OVER (PARTITION BY w.workout_id ORDER BY e.order_index NULLS LAST, e.esercizioid) - 1
+           e.recupero, e.superserie, COALESCE(e.riscaldamento, FALSE), ROW_NUMBER() OVER (PARTITION BY w.workout_id ORDER BY e.order_index NULLS LAST, e.esercizioid) - 1
     FROM calendar_workouts w
     JOIN esercizischeda e ON e.schedaid = w.schedaid
     WHERE w.utenteid = ${utenteId}
@@ -91,7 +93,8 @@ async function syncSourceWorkouts(sql, utenteId, includeStrength) {
       SET note = COALESCE(NULLIF(x.note, ''), NULLIF(e.descrizione, ''), NULLIF(e.noteutente, '')),
           video_url = COALESCE(x.video_url, e.videourl),
           recupero = COALESCE(x.recupero, e.recupero),
-          superserie = COALESCE(x.superserie, e.superserie)
+          superserie = COALESCE(x.superserie, e.superserie),
+          riscaldamento = COALESCE(e.riscaldamento, x.riscaldamento)
       FROM calendar_workouts w, esercizischeda e
       WHERE x.workout_id = w.workout_id AND w.schedaid = e.schedaid
         AND e.nomeesercizio = x.nome AND w.utenteid = ${utenteId} AND w.tipo = 'forza'
@@ -246,7 +249,7 @@ app.get('/strength-sheets', async (c) => {
   try {
     rows = await sql`
     SELECT s.*, e.esercizioid AS esercizioid, e.nomeesercizio, e.serie, e.ripetizioni,
-           e.descrizione AS exercise_description, e.recupero, e.superserie, e.noteutente, e.videourl AS legacy_video_url,
+           e.descrizione AS exercise_description, e.recupero, e.superserie, e.riscaldamento, e.noteutente, e.videourl AS legacy_video_url,
            e.note_atleta, e.note_atleta_at,
            vid.videoid, vid.titolo AS video_title, vid.videourl AS catalog_video_url
     FROM schedeallenamento s
@@ -269,7 +272,7 @@ app.get('/strength-sheets', async (c) => {
     if (!/note_atleta/.test(String(error?.message))) throw error;
     rows = await sql`
     SELECT s.*, e.esercizioid AS esercizioid, e.nomeesercizio, e.serie, e.ripetizioni,
-           e.descrizione AS exercise_description, e.recupero, e.superserie, e.noteutente, e.videourl AS legacy_video_url,
+           e.descrizione AS exercise_description, e.recupero, e.superserie, e.riscaldamento, e.noteutente, e.videourl AS legacy_video_url,
            NULL::text AS note_atleta, NULL::timestamp AS note_atleta_at,
            vid.videoid, vid.titolo AS video_title, vid.videourl AS catalog_video_url
     FROM schedeallenamento s
@@ -314,7 +317,7 @@ app.get('/strength-sheets', async (c) => {
     if (row.nomeesercizio && !group.giorni.get(row.schedaid).esercizi.some((exercise) => exercise.esercizioid === row.esercizioid)) {
       group.giorni.get(row.schedaid).esercizi.push({
         esercizioid: row.esercizioid, nome: row.nomeesercizio, serie: row.serie, ripetizioni: row.ripetizioni,
-        descrizione: row.exercise_description, recupero: row.recupero, superserie: row.superserie || null, note: row.noteutente,
+        descrizione: row.exercise_description, recupero: row.recupero, superserie: row.superserie || null, riscaldamento: row.riscaldamento === true, note: row.noteutente,
         video_url: row.legacy_video_url || row.catalog_video_url, video_title: row.video_title, legacy_video_url: row.legacy_video_url || null,
         note_atleta: row.note_atleta, note_atleta_at: row.note_atleta_at,
       });
@@ -361,9 +364,9 @@ export function autoSchedule(start, end, weekdays, dayCount) {
 async function insertSheetExercise(sql, schedaId, exercise, position) {
   try {
     await sql`
-      INSERT INTO esercizischeda (schedaid, nomeesercizio, serie, ripetizioni, descrizione, recupero, noteutente, videourl, order_index, superserie)
+      INSERT INTO esercizischeda (schedaid, nomeesercizio, serie, ripetizioni, descrizione, recupero, noteutente, videourl, order_index, superserie, riscaldamento)
       VALUES (${schedaId}, ${String(exercise.nome).trim()}, ${Number(exercise.serie) || null}, ${exercise.ripetizioni || null},
-              ${exercise.descrizione || null}, ${exercise.recupero || null}, ${exercise.note || null}, ${exercise.videoUrl || null}, ${position}, ${superset(exercise.superserie)})
+              ${exercise.descrizione || null}, ${exercise.recupero || null}, ${exercise.note || null}, ${exercise.videoUrl || null}, ${position}, ${superset(exercise.superserie)}, ${warmup(exercise.riscaldamento)})
     `;
   } catch (error) {
     if (!/order_index/.test(String(error?.message))) throw error; // migrazione 20261123 non ancora applicata
@@ -381,7 +384,7 @@ const sheetExerciseRow = (schedaid, exercise, position) => ({
   schedaid, nome: String(exercise.nome).trim().slice(0, 100), serie: Number.isFinite(Math.round(Number(exercise.serie))) && Number(exercise.serie) > 0 ? Math.round(Number(exercise.serie)) : null,
   ripetizioni: exercise.ripetizioni ? String(exercise.ripetizioni).slice(0, 50) : null, descrizione: exercise.descrizione || null,
   recupero: exercise.recupero ? String(exercise.recupero).slice(0, 50) : null, note: exercise.note || null,
-  video: exercise.videoUrl ? String(exercise.videoUrl).slice(0, 255) : null, pos: position, superserie: superset(exercise.superserie),
+  video: exercise.videoUrl ? String(exercise.videoUrl).slice(0, 255) : null, pos: position, superserie: superset(exercise.superserie), riscaldamento: warmup(exercise.riscaldamento),
 });
 
 async function insertSheetExercisesBulk(sql, rows) {
@@ -389,9 +392,9 @@ async function insertSheetExercisesBulk(sql, rows) {
   const json = JSON.stringify(rows);
   try {
     await sql`
-      INSERT INTO esercizischeda (schedaid, nomeesercizio, serie, ripetizioni, descrizione, recupero, noteutente, videourl, order_index, superserie)
-      SELECT schedaid, nome, serie, ripetizioni, descrizione, recupero, note, video, pos, superserie
-      FROM jsonb_to_recordset(${json}::jsonb) AS x(schedaid int, nome text, serie int, ripetizioni text, descrizione text, recupero text, note text, video text, pos int, superserie text)
+      INSERT INTO esercizischeda (schedaid, nomeesercizio, serie, ripetizioni, descrizione, recupero, noteutente, videourl, order_index, superserie, riscaldamento)
+      SELECT schedaid, nome, serie, ripetizioni, descrizione, recupero, note, video, pos, superserie, riscaldamento
+      FROM jsonb_to_recordset(${json}::jsonb) AS x(schedaid int, nome text, serie int, ripetizioni text, descrizione text, recupero text, note text, video text, pos int, superserie text, riscaldamento boolean)
     `;
   } catch (error) {
     if (!/order_index/.test(String(error?.message))) throw error; // migrazione 20261123 non ancora applicata
@@ -475,8 +478,8 @@ app.put('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
     try {
       await sql`
         UPDATE esercizischeda SET nomeesercizio = x.nome, serie = x.serie, ripetizioni = x.ripetizioni, descrizione = x.descrizione,
-          recupero = x.recupero, noteutente = x.note, order_index = x.pos, superserie = x.superserie
-        FROM jsonb_to_recordset(${json}::jsonb) AS x(id int, nome text, serie int, ripetizioni text, descrizione text, recupero text, note text, pos int, superserie text)
+          recupero = x.recupero, noteutente = x.note, order_index = x.pos, superserie = x.superserie, riscaldamento = x.riscaldamento
+        FROM jsonb_to_recordset(${json}::jsonb) AS x(id int, nome text, serie int, ripetizioni text, descrizione text, recupero text, note text, pos int, superserie text, riscaldamento boolean)
         WHERE esercizischeda.esercizioid = x.id
       `;
     } catch (error) {
@@ -945,10 +948,10 @@ app.post('/', roleCheck('personal_trainer'), async (c) => {
       if (!ex.nome) continue;
       await sql`
         INSERT INTO calendar_workout_exercises
-          (workout_id, nome, serie, ripetizioni, carico, recupero, note, video_url, order_index, superserie)
+          (workout_id, nome, serie, ripetizioni, carico, recupero, note, video_url, order_index, superserie, riscaldamento)
         VALUES
           (${workout.workout_id}, ${ex.nome}, ${ex.serie || null}, ${ex.ripetizioni || null}, ${ex.carico || null},
-           ${ex.recupero || null}, ${ex.note || null}, ${ex.videoUrl || ex.video_url || null}, ${i}, ${superset(ex.superserie)})
+           ${ex.recupero || null}, ${ex.note || null}, ${ex.videoUrl || ex.video_url || null}, ${i}, ${superset(ex.superserie)}, ${warmup(ex.riscaldamento)})
       `;
     }
   }
@@ -1078,10 +1081,10 @@ app.put('/:id/exercises', roleCheck('personal_trainer'), async (c) => {
     if (!ex.nome) continue;
     const inserted = await sql`
       INSERT INTO calendar_workout_exercises
-        (workout_id, nome, serie, ripetizioni, carico, recupero, note, video_url, order_index, superserie)
+        (workout_id, nome, serie, ripetizioni, carico, recupero, note, video_url, order_index, superserie, riscaldamento)
       VALUES
         (${id}, ${ex.nome}, ${ex.serie || null}, ${ex.ripetizioni || null}, ${ex.carico || null},
-         ${ex.recupero || null}, ${ex.note || null}, ${ex.videoUrl || ex.video_url || null}, ${i}, ${superset(ex.superserie)})
+         ${ex.recupero || null}, ${ex.note || null}, ${ex.videoUrl || ex.video_url || null}, ${i}, ${superset(ex.superserie)}, ${warmup(ex.riscaldamento)})
       RETURNING exercise_id
     `;
     const old = keep.get(nameKey(ex.nome));

@@ -92,7 +92,7 @@ export default function StrengthSheetDetailScreen({ route, navigation }) {
                 <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
               </View>
               <Text style={styles.prescription}>
-                {[exercise.serie && `${exercise.serie} serie`, exercise.ripetizioni && `${exercise.ripetizioni} rip`, exercise.recupero && `rec ${exercise.recupero}`].filter(Boolean).join(' · ') || 'Apri per i dettagli'}
+                {[exercise.serie && `${exercise.serie} serie`, exercise.riscaldamento === true && '+1 riscaldamento', exercise.ripetizioni && `${exercise.ripetizioni} rip`, exercise.recupero && `rec ${exercise.recupero}`].filter(Boolean).join(' · ') || 'Apri per i dettagli'}
               </Text>
               {(!!exercise.descrizione || !!exercise.note) && <Text style={styles.notes} numberOfLines={2}>{exercise.descrizione || exercise.note}</Text>}
               {!!exercise.note_atleta && (
