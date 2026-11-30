@@ -116,6 +116,8 @@ export default function WorkoutDetailScreen({ route, navigation }) {
   const { workoutId } = route.params;
   const { user, isCoach } = useAuth();
   const [workout, setWorkout] = useState(null);
+  // tendine delle zone (passo, velocita', FC) aperte tutte insieme dal pulsante in "Dettagli sessione"
+  const [showZones, setShowZones] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [rpe, setRpe] = useState('');
@@ -525,7 +527,13 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         <View style={styles.section}>
           <Text style={typography.h3}>Dettagli sessione</Text>
           <Pressable style={styles.fitButton} onPress={exportFit}><Text style={styles.fitButtonText}>Esporta workout Garmin (.FIT)</Text></Pressable>
-          {!!workout.endurance.zone && <View style={styles.zoneLine}><Text style={styles.detailLine}>Zona:</Text><ZoneChip zone={workout.endurance.zone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} /></View>}
+          {(!!workout.endurance.zone || structuredSteps.some((step) => step.zone || (step.children || []).some((child) => child.zone))) && (
+            <Pressable style={styles.zonesToggle} onPress={() => setShowZones((value) => !value)}>
+              <Ionicons name={showZones ? 'chevron-up' : 'speedometer-outline'} size={16} color={colors.primary} />
+              <Text style={styles.zonesToggleText}>{showZones ? 'Nascondi passo e velocità' : 'Mostra passo e velocità delle zone'}</Text>
+            </Pressable>
+          )}
+          {!!workout.endurance.zone && <View style={styles.zoneLine}><Text style={styles.detailLine}>Zona:</Text><ZoneChip zone={workout.endurance.zone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} expanded={showZones} /></View>}
           {!!workout.endurance.target && <Text style={styles.detailLine}>Obiettivo: {workout.endurance.target}</Text>}
           {!!workout.endurance.rpe_target && <Text style={styles.detailLine}>RPE obiettivo: {workout.endurance.rpe_target}</Text>}
           {!!workout.endurance.elevation_m && <Text style={styles.detailLine}>Dislivello: +{workout.endurance.elevation_m} m</Text>}
@@ -535,10 +543,10 @@ export default function WorkoutDetailScreen({ route, navigation }) {
             <View key={index} style={styles.stepRow}>
               <View style={styles.zoneLine}>
                 <Text style={styles.stepTitle}>{step.type || `Fase ${index + 1}`} · {step.repeats || 1} x {step.meters ? `${step.meters} m` : (step.duration || 'durata libera')}</Text>
-                <ZoneChip zone={step.zone} subzone={step.subzone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} />
+                <ZoneChip zone={step.zone} subzone={step.subzone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} expanded={showZones} />
               </View>
               {!!step.notes && <Text style={styles.exerciseNote}>{step.notes}</Text>}
-              {(step.children || []).map((child, childIndex) => <View key={childIndex} style={{ marginTop: spacing.xs, marginLeft: spacing.md, paddingLeft: spacing.sm, borderLeftWidth: 2, borderLeftColor: colors.primary }}><View style={styles.zoneLine}><Text style={styles.stepTitle}>{child.type || 'Sottofase'} · {child.repeats || 1} x {child.value || child.meters || child.duration || 'durata libera'} {child.unit || ''}</Text><ZoneChip zone={child.zone} subzone={child.subzone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} /></View>{!!child.notes && <Text style={styles.exerciseNote}>{child.notes}</Text>}</View>)}
+              {(step.children || []).map((child, childIndex) => <View key={childIndex} style={{ marginTop: spacing.xs, marginLeft: spacing.md, paddingLeft: spacing.sm, borderLeftWidth: 2, borderLeftColor: colors.primary }}><View style={styles.zoneLine}><Text style={styles.stepTitle}>{child.type || 'Sottofase'} · {child.repeats || 1} x {child.value || child.meters || child.duration || 'durata libera'} {child.unit || ''}</Text><ZoneChip zone={child.zone} subzone={child.subzone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} expanded={showZones} /></View>{!!child.notes && <Text style={styles.exerciseNote}>{child.notes}</Text>}</View>)}
             </View>
           ))}
         </View>
@@ -775,6 +783,8 @@ const styles = StyleSheet.create({
   circuitBox: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexWrap: 'wrap', marginTop: spacing.sm, backgroundColor: colors.primaryLight, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   circuitText: { color: colors.primary, fontWeight: '800', fontSize: 15 },
   circuitHint: { color: colors.textMuted, fontSize: 12 },
+  zonesToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: spacing.sm, marginBottom: spacing.xs, borderWidth: 1, borderColor: colors.primary, borderRadius: radius.pill, paddingHorizontal: spacing.md, paddingVertical: 6, backgroundColor: colors.primaryLight },
+  zonesToggleText: { color: colors.primary, fontWeight: '700', fontSize: 13 },
   zoneLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   exerciseRow: { backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, marginTop: spacing.sm, borderWidth: 1, borderColor: colors.border },
   exerciseHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../api/client';
 import { ZONE_COLORS } from '../utils/endurance';
 import { colors, radius, spacing } from '../theme';
 
-// Zona di una fase (es. "Z2"): toccandola si vedono passo (min/km) e velocita' (km/h) dell'atleta,
-// oppure watt per la bici e passo /100 m per il nuoto. Le zone vengono caricate una volta per atleta.
+// Zona di una fase (es. "Z2"): toccandola si apre sotto una tendina con passo (min/km) e velocita' (km/h) dell'atleta,
+// oppure watt per la bici e passo /100 m per il nuoto. expanded=true la apre dall'esterno (pulsante "mostra tutte").
+// Le zone vengono caricate una volta per atleta.
 const cache = new Map();
 
 async function loadZones(athleteId) {
@@ -56,21 +57,21 @@ function numberRange(zone, subzone) {
   return [Math.round(low), Math.round(high)];
 }
 
-export default function ZoneChip({ zone, subzone, sport, athleteId }) {
+export default function ZoneChip({ zone, subzone, sport, athleteId, expanded = false }) {
   const [open, setOpen] = useState(false);
   const [zones, setZones] = useState(null);
   const [error, setError] = useState(false);
+  const visible = open || expanded;
+
+  React.useEffect(() => {
+    if (!visible || zones || !zone) return;
+    setError(false);
+    loadZones(athleteId).then(setZones).catch(() => setError(true));
+  }, [visible, zones, zone, athleteId]);
+
   if (!zone) return null;
   const key = String(zone).toUpperCase().match(/Z\d/)?.[0] || String(zone);
   const color = ZONE_COLORS[key] || colors.primary;
-
-  const show = () => {
-    setOpen(true);
-    if (zones) return;
-    setError(false);
-    loadZones(athleteId).then(setZones).catch(() => setError(true));
-  };
-
   const find = (group) => (zones?.[group] || []).find((item) => item.key === key);
   const isBike = sport === 'ciclismo' || sport === 'bici';
   const isSwim = sport === 'nuoto';
@@ -78,57 +79,45 @@ export default function ZoneChip({ zone, subzone, sport, athleteId }) {
   const hr = numberRange(find('heartRate'), subzone);
   const pace = !isBike ? paceRange(main, subzone) : null;
   const watts = isBike ? numberRange(main, subzone) : null;
-  const partLabel = SUBZONES[String(subzone || '').toLowerCase()] ? ` · parte ${String(subzone).toLowerCase()}` : '';
+  const part = SUBZONES[String(subzone || '').toLowerCase()] ? String(subzone).toLowerCase() : null;
 
   return <>
-    <Pressable onPress={show} hitSlop={6} style={[styles.chip, { borderColor: color, backgroundColor: `${color}22` }]} accessibilityLabel={`Dettagli zona ${key}`}>
+    <Pressable onPress={() => setOpen((value) => !value)} hitSlop={6} style={[styles.chip, { borderColor: color, backgroundColor: `${color}22` }]} accessibilityLabel={`Dettagli zona ${key}`}>
       <View style={[styles.dot, { backgroundColor: color }]} />
-      <Text style={styles.chipText}>{key}{subzone && SUBZONES[String(subzone).toLowerCase()] ? ` ${String(subzone).toLowerCase()}` : ''}</Text>
-      <Ionicons name="information-circle-outline" size={14} color={colors.textMuted} />
+      <Text style={styles.chipText}>{key}{part ? ` ${part}` : ''}</Text>
+      <Ionicons name={visible ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textMuted} />
     </Pressable>
-    <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-      <Pressable style={styles.overlay} onPress={() => setOpen(false)}>
-        <Pressable style={styles.card} onPress={() => {}}>
-          <View style={styles.header}>
-            <View style={[styles.bigDot, { backgroundColor: color }]} />
-            <Text style={styles.title}>{key}{main?.name ? ` · ${main.name}` : ''}{partLabel}</Text>
-          </View>
-          {!zones && !error && <ActivityIndicator color={colors.primary} style={{ marginVertical: spacing.md }} />}
-          {error && <Text style={styles.muted}>Impossibile caricare le zone dell'atleta.</Text>}
-          {zones && <>
-            {pace && !isSwim && <>
-              <Row label="Passo" value={`${clock(pace[0])} – ${clock(pace[1])} min/km`} />
-              <Row label="Velocità" value={`${kmh(pace[0])} – ${kmh(pace[1])} km/h`} />
-            </>}
-            {pace && isSwim && <Row label="Passo" value={`${clock(pace[0])} – ${clock(pace[1])} /100 m`} />}
-            {watts && <Row label="Potenza" value={`${watts[0]} – ${watts[1]} W`} />}
-            {hr && <Row label="Frequenza cardiaca" value={`${hr[0]} – ${hr[1]} bpm`} />}
-            {!pace && !watts && !hr && <Text style={styles.muted}>Per questa zona non sono ancora impostati valori: il coach li inserisce in «Zone e test».</Text>}
-          </>}
-          <Pressable style={styles.close} onPress={() => setOpen(false)}><Text style={styles.closeText}>Chiudi</Text></Pressable>
-        </Pressable>
-      </Pressable>
-    </Modal>
+    {visible && <View style={[styles.panel, { borderLeftColor: color }]}>
+      <Text style={styles.panelTitle}>{key}{main?.name ? ` · ${main.name}` : ''}{part ? ` · parte ${part}` : ''}</Text>
+      {!zones && !error && <ActivityIndicator color={colors.primary} size="small" style={{ alignSelf: 'flex-start', marginVertical: 4 }} />}
+      {error && <Text style={styles.muted}>Impossibile caricare le zone dell'atleta.</Text>}
+      {zones && <View style={styles.values}>
+        {pace && !isSwim && <>
+          <Value label="Passo" value={`${clock(pace[0])} – ${clock(pace[1])} min/km`} />
+          <Value label="Velocità" value={`${kmh(pace[0])} – ${kmh(pace[1])} km/h`} />
+        </>}
+        {pace && isSwim && <Value label="Passo" value={`${clock(pace[0])} – ${clock(pace[1])} /100 m`} />}
+        {watts && <Value label="Potenza" value={`${watts[0]} – ${watts[1]} W`} />}
+        {hr && <Value label="FC" value={`${hr[0]} – ${hr[1]} bpm`} />}
+        {!pace && !watts && !hr && <Text style={styles.muted}>Valori della zona non ancora impostati (Zone e test).</Text>}
+      </View>}
+    </View>}
   </>;
 }
 
-function Row({ label, value }) {
-  return <View style={styles.row}><Text style={styles.rowLabel}>{label}</Text><Text style={styles.rowValue}>{value}</Text></View>;
+function Value({ label, value }) {
+  return <View style={styles.value}><Text style={styles.valueLabel}>{label}</Text><Text style={styles.valueText}>{value}</Text></View>;
 }
 
 const styles = StyleSheet.create({
   chip: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 2 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   chipText: { fontSize: 12, fontWeight: '800', color: colors.text },
-  overlay: { flex: 1, backgroundColor: '#0006', justifyContent: 'center', alignItems: 'center', padding: spacing.xl },
-  card: { width: '100%', maxWidth: 360, backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.lg },
-  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
-  bigDot: { width: 14, height: 14, borderRadius: 7 },
-  title: { fontSize: 17, fontWeight: '800', color: colors.text, flexShrink: 1 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border, gap: spacing.sm },
-  rowLabel: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
-  rowValue: { color: colors.text, fontSize: 15, fontWeight: '800' },
-  muted: { color: colors.textMuted, fontSize: 13, marginVertical: spacing.sm },
-  close: { marginTop: spacing.md, backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.sm, alignItems: 'center' },
-  closeText: { color: '#fff', fontWeight: '800' },
+  panel: { flexBasis: '100%', width: '100%', marginTop: 6, backgroundColor: colors.surface, borderRadius: radius.sm, borderLeftWidth: 3, paddingHorizontal: spacing.sm, paddingVertical: 6 },
+  panelTitle: { fontSize: 12, fontWeight: '800', color: colors.textMuted, marginBottom: 2 },
+  values: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.md, rowGap: 2 },
+  value: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
+  valueLabel: { fontSize: 12, color: colors.textMuted },
+  valueText: { fontSize: 14, fontWeight: '800', color: colors.text },
+  muted: { color: colors.textMuted, fontSize: 12 },
 });
