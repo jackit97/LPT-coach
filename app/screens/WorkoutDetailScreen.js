@@ -527,13 +527,12 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         <View style={styles.section}>
           <Text style={typography.h3}>Dettagli sessione</Text>
           <Pressable style={styles.fitButton} onPress={exportFit}><Text style={styles.fitButtonText}>Esporta workout Garmin (.FIT)</Text></Pressable>
-          {(!!workout.endurance.zone || structuredSteps.some((step) => step.zone || (step.children || []).some((child) => child.zone))) && (
+          {(structuredSteps.some((step) => step.zone || (step.children || []).some((child) => child.zone))) && (
             <Pressable style={styles.zonesToggle} onPress={() => setShowZones((value) => !value)}>
               <Ionicons name={showZones ? 'chevron-up' : 'speedometer-outline'} size={16} color={colors.primary} />
               <Text style={styles.zonesToggleText}>{showZones ? 'Nascondi passo e velocità' : 'Mostra passo e velocità delle zone'}</Text>
             </Pressable>
           )}
-          {!!workout.endurance.zone && <View style={styles.zoneLine}><Text style={styles.detailLine}>Zona:</Text><ZoneChip zone={workout.endurance.zone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} expanded={showZones} /></View>}
           {!!workout.endurance.target && <Text style={styles.detailLine}>Obiettivo: {workout.endurance.target}</Text>}
           {!!workout.endurance.rpe_target && <Text style={styles.detailLine}>RPE obiettivo: {workout.endurance.rpe_target}</Text>}
           {!!workout.endurance.elevation_m && <Text style={styles.detailLine}>Dislivello: +{workout.endurance.elevation_m} m</Text>}
