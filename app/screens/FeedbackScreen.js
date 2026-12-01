@@ -36,13 +36,31 @@ export default function FeedbackScreen({ route }) {
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const send = async () => {
+  // una segnalazione aperta in cui l'ultimo messaggio e' del developer: e' li' che l'utente deve rispondere
+  const awaitingReply = mine.find((item) => item.ultimo_da_developer && item.stato !== 'chiuso');
+  // il modulo "nuova segnalazione" resta chiuso se ci sono gia' conversazioni (si rispondeva li' per sbaglio)
+  const [showForm, setShowForm] = useState(false);
+  const [suggestReply, setSuggestReply] = useState(null);
+  const scrollRef = React.useRef(null);
+
+  const openConversation = (id) => {
+    setOpenId(id);
+    setShowForm(false);
+    setSuggestReply(null);
+    setTimeout(() => scrollRef.current?.scrollTo({ y: 0, animated: true }), 50);
+  };
+
+  const send = async (force = false) => {
     if (messaggio.trim().length < 5) return Alert.alert('Feedback', 'Descrivi in qualche parola cosa non va o cosa vorresti.');
+    // c'e' una risposta del developer in attesa: prima di aprire un nuovo ticket chiede se e' una risposta a quella
+    if (!force && awaitingReply) { setSuggestReply(awaitingReply); return undefined; }
+    setSuggestReply(null);
     setSending(true);
     try {
       const { data } = await api.post('/dev/feedback', { tipo, messaggio: messaggio.trim(), schermata: schermata.trim() || null, versione: appVersion() });
       setMessaggio('');
       setSchermata('');
+      setShowForm(false);
       Alert.alert('Grazie!', data?.message || 'Segnalazione inviata');
       load();
     } catch (e) {
@@ -50,13 +68,29 @@ export default function FeedbackScreen({ route }) {
     } finally {
       setSending(false);
     }
+    return undefined;
   };
 
-  return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Text style={styles.title}>Feedback / errori app</Text>
-      <Text style={styles.intro}>Hai trovato un errore o hai un'idea per migliorare LPT Coach? Scrivilo qui: arriva direttamente a chi sviluppa l'app e riceverai una notifica (ed email) a ogni risposta e potrai rispondere qui sotto, come in una chat.</Text>
+  // il testo scritto nel modulo diventa una risposta nella conversazione esistente
+  const sendAsReply = async (item) => {
+    setSending(true);
+    try {
+      await api.post(`/dev/feedback/${item.feedback_id}/messages`, { testo: messaggio.trim() });
+      setMessaggio('');
+      setSchermata('');
+      await load();
+      openConversation(item.feedback_id);
+    } catch (e) {
+      Alert.alert('Errore', e?.response?.data?.message || 'Invio non riuscito');
+    } finally {
+      setSending(false);
+    }
+  };
 
+  const formVisible = showForm || (!loading && mine.length === 0);
+
+  const form = (
+    <View style={styles.formBox}>
       <Text style={styles.label}>Di cosa si tratta?</Text>
       <View style={styles.types}>
         {TYPES.map((item) => (
@@ -69,35 +103,68 @@ export default function FeedbackScreen({ route }) {
       <Text style={styles.label}>Dove nell'app? (facoltativo)</Text>
       <TextInput value={schermata} onChangeText={setSchermata} style={styles.input} placeholder="Schermata" placeholderTextColor={colors.textMuted} />
       <Text style={styles.label}>{tipo === 'bug' ? 'Cosa è successo? Cosa stavi facendo?' : 'Descrivi la tua idea'}</Text>
-      <TextInput value={messaggio} onChangeText={setMessaggio} style={[styles.input, styles.area]} multiline placeholder="Scrivi qui" placeholderTextColor={colors.textMuted} />
-      <Pressable style={[styles.send, sending && { opacity: 0.7 }]} onPress={send} disabled={sending}>
-        {sending ? <ActivityIndicator color="#fff" /> : <><Ionicons name="send" size={16} color="#fff" /><Text style={styles.sendText}>Invia segnalazione</Text></>}
-      </Pressable>
-
-      <Text style={styles.section}>Le mie segnalazioni</Text>
-      {loading ? <ActivityIndicator color={colors.primary} /> : mine.length === 0 ? (
-        <Text style={styles.empty}>Nessuna segnalazione inviata.</Text>
-      ) : mine.map((item) => {
-        const status = FEEDBACK_STATUS[item.stato] || FEEDBACK_STATUS.nuovo;
-        const open = openId === item.feedback_id;
-        const replies = Number(item.n_messaggi) || (item.risposta ? 1 : 0);
-        return (
-          <View key={item.feedback_id} style={[styles.card, item.da_leggere && styles.cardUnread]}>
-            <Pressable onPress={() => { setOpenId(open ? null : item.feedback_id); if (!open && item.da_leggere) setTimeout(load, 800); }}>
-              <View style={styles.cardHead}>
-                <Text style={styles.cardDate}>{new Date(item.created_at).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' })}</Text>
-                <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                  {item.da_leggere && <Text style={styles.unread}>Nuova risposta</Text>}
-                  <Text style={[styles.badge, { color: status.color, borderColor: status.color }]}>{status.label}</Text>
-                </View>
-              </View>
-              {!open && <Text style={styles.cardText} numberOfLines={2}>{item.messaggio}</Text>}
-              <Text style={styles.toggle}>{open ? '▲ Chiudi' : replies ? `▼ Apri conversazione (${replies} ${replies === 1 ? 'messaggio' : 'messaggi'})` : '▼ Apri conversazione'}</Text>
+      <TextInput value={messaggio} onChangeText={(value) => { setMessaggio(value); setSuggestReply(null); }} style={[styles.input, styles.area]} multiline placeholder="Scrivi qui" placeholderTextColor={colors.textMuted} />
+      {suggestReply ? (
+        <View style={styles.suggest}>
+          <Text style={styles.suggestTitle}>È una risposta alla segnalazione già aperta?</Text>
+          <Text style={styles.suggestText} numberOfLines={2}>"{suggestReply.messaggio}"</Text>
+          <View style={styles.suggestActions}>
+            <Pressable style={[styles.send, styles.suggestBtn]} onPress={() => sendAsReply(suggestReply)} disabled={sending}>
+              {sending ? <ActivityIndicator color="#fff" /> : <><Ionicons name="return-down-forward" size={16} color="#fff" /><Text style={styles.sendText}>Sì, aggiungi lì</Text></>}
             </Pressable>
-            {open && <FeedbackThread feedbackId={item.feedback_id} onChanged={load} />}
+            <Pressable style={[styles.sendOutline, styles.suggestBtn]} onPress={() => send(true)} disabled={sending}>
+              <Text style={styles.sendOutlineText}>No, nuova segnalazione</Text>
+            </Pressable>
           </View>
-        );
-      })}
+        </View>
+      ) : (
+        <Pressable style={[styles.send, sending && { opacity: 0.7 }]} onPress={() => send(false)} disabled={sending}>
+          {sending ? <ActivityIndicator color="#fff" /> : <><Ionicons name="send" size={16} color="#fff" /><Text style={styles.sendText}>Invia segnalazione</Text></>}
+        </Pressable>
+      )}
+    </View>
+  );
+
+  return (
+    <ScrollView ref={scrollRef} style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <Text style={styles.title}>Feedback / errori app</Text>
+      <Text style={styles.intro}>Hai trovato un errore o hai un'idea per migliorare LPT Coach? Scrivilo qui: arriva direttamente a chi sviluppa l'app. Per rispondere a una segnalazione apri la sua conversazione e scrivi lì.</Text>
+
+      {loading ? <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.lg }} /> : mine.length > 0 && <>
+        <Text style={styles.section}>Le mie segnalazioni</Text>
+        {mine.map((item) => {
+          const status = FEEDBACK_STATUS[item.stato] || FEEDBACK_STATUS.nuovo;
+          const open = openId === item.feedback_id;
+          const replies = Number(item.n_messaggi) || (item.risposta ? 1 : 0);
+          return (
+            <View key={item.feedback_id} style={[styles.card, item.da_leggere && styles.cardUnread, open && styles.cardOpen]}>
+              <Pressable onPress={() => { setOpenId(open ? null : item.feedback_id); if (!open && item.da_leggere) setTimeout(load, 800); }}>
+                <View style={styles.cardHead}>
+                  <Text style={styles.cardDate}>{new Date(item.created_at).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' })}</Text>
+                  <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                    {item.da_leggere && <Text style={styles.unread}>Nuova risposta</Text>}
+                    <Text style={[styles.badge, { color: status.color, borderColor: status.color }]}>{status.label}</Text>
+                  </View>
+                </View>
+                {!open && <Text style={styles.cardText} numberOfLines={2}>{item.messaggio}</Text>}
+                <Text style={styles.toggle}>{open ? '▲ Chiudi' : replies ? `▼ Apri conversazione e rispondi (${replies} ${replies === 1 ? 'messaggio' : 'messaggi'})` : '▼ Apri conversazione'}</Text>
+              </Pressable>
+              {open && <FeedbackThread feedbackId={item.feedback_id} onChanged={load} />}
+            </View>
+          );
+        })}
+      </>}
+
+      {!loading && mine.length > 0 && !formVisible && (
+        <Pressable style={styles.newBtn} onPress={() => setShowForm(true)}>
+          <Ionicons name="add-circle-outline" size={18} color={colors.primary} />
+          <Text style={styles.newBtnText}>Nuova segnalazione</Text>
+        </Pressable>
+      )}
+      {formVisible && <>
+        {mine.length > 0 && <Text style={styles.section}>Nuova segnalazione</Text>}
+        {form}
+      </>}
     </ScrollView>
   );
 }
@@ -127,5 +194,16 @@ const styles = StyleSheet.create({
   unread: { fontSize: 11, fontWeight: '800', color: '#fff', backgroundColor: colors.danger, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden' },
   toggle: { fontSize: 12, fontWeight: '800', color: colors.primary, marginTop: spacing.sm },
   reply: { marginTop: spacing.sm, backgroundColor: colors.primaryLight, borderRadius: radius.md, padding: spacing.sm },
+  formBox: { marginTop: spacing.xs },
+  cardOpen: { borderColor: colors.primary },
+  newBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: spacing.md, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.md, backgroundColor: colors.primaryLight },
+  newBtnText: { color: colors.primary, fontWeight: '800', fontSize: 15 },
+  suggest: { marginTop: spacing.md, borderWidth: 1.5, borderColor: '#D97706', backgroundColor: '#FFFBEB', borderRadius: radius.md, padding: spacing.md },
+  suggestTitle: { fontWeight: '800', color: '#92400E', fontSize: 14 },
+  suggestText: { color: '#92400E', fontSize: 13, marginTop: 2 },
+  suggestActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
+  suggestBtn: { flexGrow: 1, flexBasis: 140, marginTop: 0, paddingHorizontal: spacing.md },
+  sendOutline: { alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.md },
+  sendOutlineText: { color: colors.primary, fontWeight: '800', fontSize: 14 },
   replyLabel: { fontSize: 11, fontWeight: '800', color: colors.primary, textTransform: 'uppercase', marginBottom: 2 },
 });

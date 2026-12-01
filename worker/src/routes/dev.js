@@ -304,7 +304,7 @@ app.put('/admin/feedback/:id{[0-9]+}', async (c) => {
       tipo: 'feedback', mittenteId: user.userId,
       titolo: `La tua segnalazione è ${statoLabel}`,
       messaggio: risposta && risposta !== current.risposta ? risposta : `"${current.messaggio.slice(0, 120)}"`,
-      link: { screen: 'Feedback', params: {} },
+      link: { screen: 'Feedback', params: { feedbackId: current.feedback_id } },
     });
   }
   return c.json(updated);
