@@ -110,6 +110,18 @@ export function workoutPlannedSeconds(workout, analysis) {
   return Number(workout.durata_secondi ?? (Number(workout.durata_minuti) || 0) * 60) || 0;
 }
 
+// true se la riga e' solo un'attivita' importata, senza un allenamento pianificato dietro
+export function isImportedOnly(workout, session = null) {
+  if (!workout.external_provider) return false;
+  if (session?.steps_json || workout.endurance_session_id || workout.schedaid || workout.plan_assignment_id) return false;
+  if (workout.rpe_pianificato !== null && workout.rpe_pianificato !== undefined) return false;
+  // allenamento semplice (solo durata) unito all'attivita': la durata pianificata resta diversa da quella svolta
+  const plannedSeconds = Number(workout.durata_secondi ?? (Number(workout.durata_minuti) || 0) * 60) || 0;
+  const doneMinutes = Number(workout.durata_effettiva_minuti) || 0;
+  if (plannedSeconds && doneMinutes && Math.abs(Math.round(plannedSeconds / 60) - doneMinutes) > 1) return false;
+  return true;
+}
+
 const NON_TRAINING = new Set(['dieta', 'scadenza_dieta', 'scheda', 'scadenza_scheda', 'pagamento', 'riposo']);
 
 // Arricchisce una riga calendar_workouts (+ eventuale sessione/feedback) con i valori di carico.
@@ -117,7 +129,10 @@ const NON_TRAINING = new Set(['dieta', 'scadenza_dieta', 'scheda', 'scadenza_sch
 export function computeWorkoutLoad(workout, { session = null, hrZones = [] } = {}) {
   if (NON_TRAINING.has(workout.tipo)) return null;
   const analysis = session?.steps_json ? analyzeSteps(session.steps_json) : null;
-  const isExternal = !!workout.external_provider;
+  // Attivita' solo importata (Garmin/Strava/file senza nulla di pianificato) oppure allenamento del coach
+  // a cui e' stata unita l'attivita' svolta: in quel caso external_provider e' valorizzato ma il piano resta
+  // e deve continuare a valere come "assegnato".
+  const isExternal = isImportedOnly(workout, session);
   const plannedSeconds = isExternal ? 0 : workoutPlannedSeconds(workout, analysis);
   const plannedMeters = isExternal ? 0 : Math.round(analysis?.meters || 0);
   let plannedTrimp = 0;
