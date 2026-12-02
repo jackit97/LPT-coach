@@ -9,7 +9,46 @@ import ExerciseSheet from '../components/ExerciseSheet';
 import ZoneChip from '../components/ZoneChip';
 import SupersetTag, { inSuperset, renderWithSupersets } from '../components/SupersetTag';
 import { Ionicons } from '@expo/vector-icons';
-import { ZONE_COLORS, sportInfo, formatHMS, formatKm, performanceStatus } from '../utils/endurance';
+import { ZONE_COLORS, sportInfo, formatHMS, formatKm, performanceStatus, parseTimeValue } from '../utils/endurance';
+
+// ---- testo delle fasi endurance ----
+// Nel formato a blocchi (con sottofasi) metri e durata del blocco sono TOTALI, cioe' gia' moltiplicati per le ripetizioni.
+const fmtDist = (meters) => (meters >= 1000 ? `${(meters / 1000).toFixed(2).replace(/0$/, '').replace(/\.0$/, '').replace('.', ',')} km` : `${Math.round(meters)} m`);
+const shortClock = (seconds) => {
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = String(total % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+};
+const isTimeUnit = (unit) => unit === 'mm:ss' || unit === 'hh:mm:ss';
+function blockSummary(step) {
+  const reps = Math.max(1, Number(step.repeats) || 1);
+  const children = step.children || [];
+  // vecchio formato senza sottofasi: durata/metri sono della singola ripetizione
+  if (!children.length) return `${reps} x ${step.meters ? fmtDist(Number(step.meters)) : (step.duration || 'durata libera')}`;
+  const totalMeters = Number(step.meters) || 0;
+  const totalSeconds = step.duration ? parseTimeValue(step.duration) : 0;
+  // i metri delle parti a tempo sono stimati dal passo della zona
+  const approx = children.some((child) => isTimeUnit(child.unit)) ? '≈ ' : '';
+  const parts = [];
+  if (totalMeters > 0) {
+    parts.push(reps > 1 ? `${reps} x ${approx}${fmtDist(totalMeters / reps)}` : `${approx}${fmtDist(totalMeters)}`);
+    if (reps > 1) parts.push(`totale ${approx}${fmtDist(totalMeters)}`);
+  } else if (totalSeconds > 0) {
+    parts.push(reps > 1 ? `${reps} x ${shortClock(totalSeconds / reps)}` : shortClock(totalSeconds));
+  }
+  if (totalSeconds > 0) parts.push(reps > 1 ? `${shortClock(totalSeconds)} in tutto` : (totalMeters > 0 ? shortClock(totalSeconds) : null));
+  return parts.filter(Boolean).join(' · ') || 'durata libera';
+}
+function childSummary(child) {
+  const value = String(child.value ?? '').trim();
+  if (value && child.unit === 'mt') return `${value} m`;
+  if (value && child.unit === 'km') return `${value.replace('.', ',')} km`;
+  if (value && isTimeUnit(child.unit)) return `${shortClock(parseTimeValue(value))} min`;
+  if (child.meters) return fmtDist(Number(child.meters));
+  return child.duration || 'durata libera';
+}
 import LoadChart from '../components/LoadChart';
 import ActivityCharts, { ZoneBars, LapsTable, fmtClock } from '../components/ActivityCharts';
 import StrengthAnalysis from '../components/StrengthAnalysis';
@@ -541,11 +580,11 @@ export default function WorkoutDetailScreen({ route, navigation }) {
           {structuredSteps.map((step, index) => (
             <View key={index} style={styles.stepRow}>
               <View style={styles.zoneLine}>
-                <Text style={styles.stepTitle}>{step.type || `Fase ${index + 1}`} · {step.repeats || 1} x {step.meters ? `${step.meters} m` : (step.duration || 'durata libera')}</Text>
+                <Text style={styles.stepTitle}>{step.type || `Fase ${index + 1}`} · {blockSummary(step)}</Text>
                 <ZoneChip zone={step.zone} subzone={step.subzone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} expanded={showZones} />
               </View>
               {!!step.notes && <Text style={styles.exerciseNote}>{step.notes}</Text>}
-              {(step.children || []).map((child, childIndex) => <View key={childIndex} style={{ marginTop: spacing.xs, marginLeft: spacing.md, paddingLeft: spacing.sm, borderLeftWidth: 2, borderLeftColor: colors.primary }}><View style={styles.zoneLine}><Text style={styles.stepTitle}>{child.type || 'Sottofase'} · {child.repeats || 1} x {child.value || child.meters || child.duration || 'durata libera'} {child.unit || ''}</Text><ZoneChip zone={child.zone} subzone={child.subzone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} expanded={showZones} /></View>{!!child.notes && <Text style={styles.exerciseNote}>{child.notes}</Text>}</View>)}
+              {(step.children || []).map((child, childIndex) => <View key={childIndex} style={{ marginTop: spacing.xs, marginLeft: spacing.md, paddingLeft: spacing.sm, borderLeftWidth: 2, borderLeftColor: colors.primary }}><View style={styles.zoneLine}><Text style={styles.stepTitle}>{child.type || 'Sottofase'} · {childSummary(child)}</Text><ZoneChip zone={child.zone} subzone={child.subzone} sport={workout.endurance.sport || workout.sport} athleteId={workout.utenteid} expanded={showZones} /></View>{!!child.notes && <Text style={styles.exerciseNote}>{child.notes}</Text>}</View>)}
             </View>
           ))}
         </View>
