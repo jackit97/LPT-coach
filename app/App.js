@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AthleteProvider } from './context/AthleteContext';
 import { colors } from './theme';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 // Avoid white-on-white inputs: some Android/Chrome auto-dark modes invert unstyled text fields.
 TextInput.defaultProps = TextInput.defaultProps || {};
@@ -79,6 +79,7 @@ import AthleteHubScreen from './screens/AthleteHubScreen';
 import AthleteHomeScreen from './screens/AthleteHomeScreen';
 import CoachTipsScreen from './screens/CoachTipsScreen';
 import AnamnesisScreen from './screens/AnamnesisScreen';
+import InviteScreen from './screens/InviteScreen';
 import ReportDetailScreen from './screens/ReportDetailScreen';
 import CheckDetailScreen from './screens/CheckDetailScreen';
 import NotificationsScreen from './screens/NotificationsScreen';
@@ -529,8 +530,20 @@ function MainTabs() {
   );
 }
 
+// token del link di invito del coach (?invito=...), letto una volta all'apertura
+const initialInviteToken = () => {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  const match = window.location.search.match(/[?&]invito=([a-f0-9]{64})/);
+  return match ? match[1] : null;
+};
+
 function RootNavigator() {
   const { user, loading, account } = useAuth();
+  const [inviteToken, setInviteToken] = useState(initialInviteToken);
+  const closeInvite = useCallback(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) window.history.replaceState({}, document.title, window.location.pathname);
+    setInviteToken(null);
+  }, []);
 
   if (loading) {
     return (
@@ -539,6 +552,9 @@ function RootNavigator() {
       </View>
     );
   }
+
+  // link di invito: pagina di attivazione (anche se sul dispositivo c'e' gia' un altro account aperto)
+  if (inviteToken) return <InviteScreen token={inviteToken} onDone={closeInvite} />;
 
   if (!user) {
     return (

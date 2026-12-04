@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { db } from '../db.js';
 import { signToken } from '../auth.js';
 import { appUrl, emailConfigured, emailLayout, newEmailToken, sendEmail, sha256 } from '../lib/mailer.js';
+import { invitePending } from '../lib/invites.js';
 
 export const PRIVACY_VERSION = '2026-11';
 const EMAIL_TOKEN_HOURS = 48;
@@ -49,6 +50,7 @@ app.post('/login', async (c) => {
   const rows = await sql`SELECT * FROM utenti WHERE email = ${email} LIMIT 1`;
   const user = rows[0];
   if (!user) return c.json({ message: 'Invalid credentials' }, 401);
+  if (invitePending(user)) return c.json({ message: 'Account non ancora attivato: apri il link di invito che ti ha mandato il coach per scegliere la password.' }, 401);
 
   const valid = isBcryptHash(user.passwordhash)
     ? bcrypt.compareSync(password, user.passwordhash)
@@ -93,7 +95,21 @@ app.post('/register', async (c) => {
   const ruolo = 'cliente';
 
   const sql = db(c.env);
-  const exists = await sql`SELECT utenteid FROM utenti WHERE LOWER(TRIM(email)) = ${email.toLowerCase()} LIMIT 1`;
+  const exists = await sql`SELECT * FROM utenti WHERE LOWER(TRIM(email)) = ${email.toLowerCase()} LIMIT 1`;
+  if (exists.length && invitePending(exists[0]) && exists[0].ruolo === 'cliente') {
+    // invitato dal coach ma si registra da solo: completa l'account gia' creato (resta collegato al coach)
+    const pending = exists[0];
+    await sql`
+      UPDATE utenti SET nome = ${nome}, cognome = ${cognome}, passwordhash = ${bcrypt.hashSync(password, 10)},
+        privacy_accettata_at = NOW(), privacy_versione = ${PRIVACY_VERSION}, consenso_salute_at = NOW(),
+        invito_token_hash = NULL, invito_scadenza = NULL, invito_accettato_at = NOW()
+      WHERE utenteid = ${pending.utenteid}
+    `;
+    let emailSent = false;
+    try { emailSent = await sendVerificationEmail(c, sql, { utenteid: pending.utenteid, nome, email: pending.email }); } catch (error) { console.error('Verifica email non inviata:', error?.message); }
+    const token = await signToken({ userId: pending.utenteid, ruolo: 'cliente' }, c.env.JWT_SECRET || 'dev-secret');
+    return c.json({ user: { id: pending.utenteid, nome, cognome, email: pending.email, ruolo: 'cliente' }, token, emailVerificaInviata: emailSent });
+  }
   if (exists.length) return c.json({ message: 'Email già registrata' }, 400);
 
   const hash = bcrypt.hashSync(password, 10);
@@ -107,6 +123,54 @@ app.post('/register', async (c) => {
   try { emailSent = await sendVerificationEmail(c, sql, { utenteid: userId, nome, email }); } catch (error) { console.error('Verifica email non inviata:', error?.message); }
   const token = await signToken({ userId, ruolo }, c.env.JWT_SECRET || 'dev-secret');
   return c.json({ user: { id: userId, nome, cognome, email, ruolo }, token, emailVerificaInviata: emailSent });
+});
+
+// ---- Invito dal coach ----
+async function findInvite(sql, token) {
+  if (!/^[a-f0-9]{64}$/.test(String(token || ''))) return null;
+  const rows = await sql`
+    SELECT u.*, TRIM(CONCAT_WS(' ', c.nome, c.cognome)) AS coach_nome
+    FROM utenti u LEFT JOIN utenti c ON c.utenteid = u.invitato_da
+    WHERE u.invito_token_hash = ${await sha256(token)} AND u.invito_accettato_at IS NULL
+    LIMIT 1
+  `;
+  return rows[0] || null;
+}
+
+// GET /auth/invite?token= — dati dell'invito da mostrare nella pagina di attivazione
+app.get('/invite', async (c) => {
+  const sql = db(c.env);
+  const invite = await findInvite(sql, c.req.query('token'));
+  if (!invite) return c.json({ message: 'Invito non valido o già usato. Se hai già attivato l\'account accedi con email e password, altrimenti chiedi al coach un nuovo link.' }, 404);
+  if (invite.invito_scadenza && new Date(invite.invito_scadenza) < new Date()) return c.json({ message: 'Il link di invito è scaduto: chiedi al coach di mandartene uno nuovo.' }, 410);
+  return c.json({ nome: invite.nome, cognome: invite.cognome, email: invite.email, coach: invite.coach_nome || null });
+});
+
+// POST /auth/invite/accept { token, nome, cognome, password, privacy, datiSalute } — attiva l'account ed entra
+app.post('/invite/accept', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const sql = db(c.env);
+  const invite = await findInvite(sql, body.token);
+  if (!invite) return c.json({ message: 'Invito non valido o già usato.' }, 404);
+  if (invite.invito_scadenza && new Date(invite.invito_scadenza) < new Date()) return c.json({ message: 'Il link di invito è scaduto: chiedi al coach di mandartene uno nuovo.' }, 410);
+  const nome = String(body.nome || invite.nome || '').trim().slice(0, 100);
+  const cognome = String(body.cognome || invite.cognome || '').trim().slice(0, 100);
+  const password = String(body.password || '');
+  if (!nome || !cognome) return c.json({ message: 'Scrivi nome e cognome' }, 400);
+  if (password.length < 8) return c.json({ message: 'La password deve avere almeno 8 caratteri' }, 400);
+  if (body.privacy !== true || body.datiSalute !== true) {
+    return c.json({ message: 'Per attivare l\'account devi accettare l\'informativa privacy e il trattamento dei dati sulla salute' }, 400);
+  }
+  // il link e' arrivato all'indirizzo scritto dal coach: l'email si considera verificata
+  await sql`
+    UPDATE utenti SET nome = ${nome}, cognome = ${cognome}, passwordhash = ${bcrypt.hashSync(password, 10)},
+      privacy_accettata_at = NOW(), privacy_versione = ${PRIVACY_VERSION}, consenso_salute_at = NOW(),
+      email_verificata = TRUE, email_verificata_at = NOW(),
+      invito_token_hash = NULL, invito_scadenza = NULL, invito_accettato_at = NOW()
+    WHERE utenteid = ${invite.utenteid}
+  `;
+  const token = await signToken({ userId: invite.utenteid, ruolo: 'cliente' }, c.env.JWT_SECRET || 'dev-secret');
+  return c.json({ token, user: { id: invite.utenteid, nome, cognome, email: invite.email, ruolo: 'cliente' } });
 });
 
 app.post('/logout', (c) => c.json({ message: 'Logged out (client should discard token)' }));

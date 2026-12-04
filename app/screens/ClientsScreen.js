@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Alert, ActivityIndicator, Switch } from 'react-native';
+import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Alert, ActivityIndicator, Switch, Platform, Linking } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import api from '../api/client';
 import { useAthlete } from '../context/AthleteContext';
 import { colors, spacing, radius, typography } from '../theme';
@@ -8,6 +9,59 @@ import { performanceStatus } from '../utils/endurance';
 import { fullName } from '../utils/names';
 
 const PRIORITY_COLORS = { alta: '#dc2626', media: '#d97706', bassa: '#64748b' };
+const fmtDate = (value) => new Date(value).toLocaleDateString('it-IT', { day: '2-digit', month: 'short' });
+
+// Copia negli appunti (web); altrimenti mostra il testo da copiare a mano
+async function copyText(text) {
+  try {
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) { await navigator.clipboard.writeText(text); return true; }
+  } catch { /* fallback sotto */ }
+  Alert.alert('Copia il link', text);
+  return false;
+}
+
+const inviteMessage = (name, link) => `Ciao ${name || ''}! Ti ho aggiunto su LPT Coach, l'app dove troverai allenamenti e programmi. Apri questo link, scegli la tua password e poi aggiungi l'app alla schermata Home del telefono: ${link}`;
+
+// Condivisione del link: menu di condivisione del telefono se c'e', altrimenti WhatsApp
+async function shareInvite(name, link) {
+  const text = inviteMessage(name, link);
+  try {
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.share) { await navigator.share({ title: 'Invito LPT Coach', text }); return; }
+  } catch (error) {
+    if (error?.name === 'AbortError') return;
+  }
+  Linking.openURL(`https://wa.me/?text=${encodeURIComponent(text)}`).catch(() => copyText(text));
+}
+
+// Link appena creato: da copiare o condividere (serve sempre se l'email non parte)
+function InviteLinkCard({ invite, onClose }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <View style={styles.linkCard}>
+      <View style={styles.linkHead}>
+        <Ionicons name={invite.emailSent ? 'mail' : 'link'} size={18} color={colors.primary} />
+        <Text style={styles.linkTitle}>{invite.message}</Text>
+        <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Chiudi"><Ionicons name="close" size={18} color={colors.textMuted} /></Pressable>
+      </View>
+      <Text style={styles.linkHint}>
+        {invite.emailSent
+          ? 'Gli arriva un\'email con il link. Puoi mandarglielo anche tu su WhatsApp:'
+          : 'Manda questo link all\'atleta: lo apre, sceglie la password ed entra già collegato a te.'}
+      </Text>
+      <Text style={styles.linkUrl} selectable numberOfLines={2}>{invite.link}</Text>
+      <View style={styles.linkActions}>
+        <Pressable style={styles.linkBtn} onPress={async () => { if (await copyText(invite.link)) setCopied(true); }}>
+          <Ionicons name={copied ? 'checkmark' : 'copy'} size={16} color={colors.primary} />
+          <Text style={styles.linkBtnText}>{copied ? 'Copiato' : 'Copia link'}</Text>
+        </Pressable>
+        <Pressable style={[styles.linkBtn, styles.linkBtnPrimary]} onPress={() => shareInvite(invite.nome, invite.link)}>
+          <Ionicons name="share-social" size={16} color="#fff" />
+          <Text style={[styles.linkBtnText, { color: '#fff' }]}>Condividi</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
 
 export default function ClientsScreen({ navigation, route }) {
   const { clients, loadingClients, loadClients, selectedAthlete, setSelectedAthlete } = useAthlete();
@@ -81,7 +135,12 @@ export default function ClientsScreen({ navigation, route }) {
   const athleteDiet = (athlete) => (athlete.utenteid in dietById ? dietById[athlete.utenteid] : athlete.dieta_visible !== false);
   const athleteEndurance = (athlete) => (athlete.utenteid in enduranceById ? enduranceById[athlete.utenteid] : athlete.endurance_visible !== false);
   const [email, setEmail] = useState('');
+  const [nome, setNome] = useState('');
+  const [cognome, setCognome] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [lastInvite, setLastInvite] = useState(null);
+  const [resending, setResending] = useState(null);
   const [statusById, setStatusById] = useState({});
 
   // Stato atleti dal Coach Assistant (carico, aderenza, alert)
@@ -91,40 +150,83 @@ export default function ClientsScreen({ navigation, route }) {
       .catch(() => setStatusById({}));
   }, []));
 
+  // Aggiunge un atleta: se ha gia' un account lo collega, altrimenti lo crea e prepara il link di invito
   const addClient = async () => {
-    if (!email.trim()) {
-      Alert.alert('Aggiungi atleta', 'Scrivi l\'email con cui l\'atleta si è registrato nell\'app.');
+    if (!nome.trim() || !email.trim()) {
+      Alert.alert('Aggiungi atleta', 'Scrivi almeno nome ed email dell\'atleta.');
       return;
     }
     setAdding(true);
     try {
-      const { data } = await api.post('/users/clients', { email: email.trim() });
-      setEmail('');
+      const { data } = await api.post('/users/clients/invite', { nome: nome.trim(), cognome: cognome.trim(), email: email.trim() });
+      setEmail(''); setNome(''); setCognome('');
+      setFormOpen(false);
       await loadClients();
-      Alert.alert('Atleti', data?.message || 'Atleta collegato');
+      if (data?.link) setLastInvite({ ...data, nome: nome.trim() });
+      else Alert.alert('Atleti', data?.message || 'Atleta collegato');
     } catch (e) {
-      Alert.alert('Errore', e?.response?.data?.message || 'Impossibile collegare l\u2019atleta');
+      Alert.alert('Errore', e?.response?.data?.message || 'Impossibile aggiungere l\u2019atleta');
     } finally {
       setAdding(false);
     }
   };
 
+  const resendInvite = async (athlete) => {
+    setResending(athlete.utenteid);
+    try {
+      const { data } = await api.post(`/users/clients/${athlete.utenteid}/invite`);
+      setLastInvite({ ...data, nome: athlete.nome });
+      loadClients();
+    } catch (e) {
+      Alert.alert('Errore', e?.response?.data?.message || 'Impossibile creare un nuovo invito');
+    } finally {
+      setResending(null);
+    }
+  };
+
   return (
     <View style={styles.screen}>
-      <View style={styles.addRow}>
-        <TextInput
-          value={email}
-          onChangeText={setEmail}
-          placeholder="Email dell'atleta registrato"
-          keyboardType="email-address"
-          autoCorrect={false}
-          onSubmitEditing={addClient}
-          autoCapitalize="none"
-          style={styles.input}
-        />
-        <Pressable style={styles.addBtn} onPress={addClient} disabled={adding}>
-          {adding ? <ActivityIndicator color={colors.textInverse} /> : <Text style={styles.addBtnText}>Aggiungi</Text>}
-        </Pressable>
+      <View style={styles.addPanel}>
+        {!formOpen ? (
+          <Pressable style={styles.addToggle} onPress={() => setFormOpen(true)}>
+            <Ionicons name="person-add" size={18} color={colors.textInverse} />
+            <Text style={styles.addBtnText}>Aggiungi atleta</Text>
+          </Pressable>
+        ) : (
+          <View>
+            <Text style={styles.formHint}>Se l'atleta non ha ancora l'app gli creiamo l'account e ricevi il link di invito da mandargli. Se si è già registrato da solo, viene solo collegato a te.</Text>
+            <View style={styles.formRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.formLabel}>Nome</Text>
+                <TextInput value={nome} onChangeText={setNome} style={styles.formInput} autoComplete="off" accessibilityLabel="Nome dell'atleta" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.formLabel}>Cognome</Text>
+                <TextInput value={cognome} onChangeText={setCognome} style={styles.formInput} autoComplete="off" accessibilityLabel="Cognome dell'atleta" />
+              </View>
+            </View>
+            <Text style={styles.formLabel}>Email</Text>
+            <TextInput
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCorrect={false}
+              autoCapitalize="none"
+              onSubmitEditing={addClient}
+              style={styles.formInput}
+              accessibilityLabel="Email dell'atleta"
+            />
+            <View style={styles.formActions}>
+              <Pressable style={styles.cancelBtn} onPress={() => setFormOpen(false)} disabled={adding}>
+                <Text style={styles.cancelText}>Annulla</Text>
+              </Pressable>
+              <Pressable style={[styles.addBtn, styles.inviteBtn]} onPress={addClient} disabled={adding}>
+                {adding ? <ActivityIndicator color={colors.textInverse} /> : <Text style={styles.addBtnText}>Aggiungi e invita</Text>}
+              </Pressable>
+            </View>
+          </View>
+        )}
+        {!!lastInvite && <InviteLinkCard invite={lastInvite} onClose={() => setLastInvite(null)} />}
       </View>
 
       {loadingClients ? (
@@ -162,6 +264,19 @@ export default function ClientsScreen({ navigation, route }) {
                 </View>
               )}
               <Text style={typography.caption}>{item.email}</Text>
+              {item.invito_in_attesa && (
+                <View style={styles.pendingRow}>
+                  <Text style={styles.pendingChip}>Invito in attesa{item.invito_inviato_at ? ` · inviato il ${fmtDate(item.invito_inviato_at)}` : ''}</Text>
+                  <Pressable style={styles.resendBtn} onPress={() => resendInvite(item)} disabled={resending === item.utenteid}>
+                    {resending === item.utenteid ? <ActivityIndicator size="small" color={colors.primary} /> : (
+                      <>
+                        <Ionicons name="refresh" size={13} color={colors.primary} />
+                        <Text style={styles.resendText}>Nuovo link</Text>
+                      </>
+                    )}
+                  </Pressable>
+                </View>
+              )}
               {!!item.datanascita && <Text style={styles.detail}>Data di nascita: {String(item.datanascita).slice(0, 10)}</Text>}
               {!!item.sesso && <Text style={styles.detail}>Sesso: {item.sesso}</Text>}
               {(item.pesokg || item.altezzacm) && <Text style={styles.detail}>Peso: {item.pesokg || '—'} kg · Altezza: {item.altezzacm || '—'} cm</Text>}
@@ -216,8 +331,29 @@ export default function ClientsScreen({ navigation, route }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  addRow: { flexDirection: 'row', gap: spacing.sm, padding: spacing.lg, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
-  input: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, backgroundColor: colors.surfaceAlt },
+  addPanel: { padding: spacing.lg, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  addToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.md },
+  formHint: { fontSize: 12, color: colors.textMuted, marginBottom: spacing.sm, lineHeight: 17 },
+  formRow: { flexDirection: 'row', gap: spacing.sm },
+  formLabel: { ...typography.caption, marginBottom: 2, marginTop: spacing.sm },
+  formInput: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, fontSize: 15, color: colors.text, backgroundColor: colors.surfaceAlt },
+  formActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
+  cancelBtn: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.md },
+  cancelText: { color: colors.textMuted, fontWeight: '700' },
+  inviteBtn: { flex: 2, paddingVertical: spacing.md },
+  linkCard: { marginTop: spacing.md, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.primaryLight, borderRadius: radius.md, padding: spacing.md },
+  linkHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  linkTitle: { flex: 1, fontWeight: '800', color: colors.text, fontSize: 14 },
+  linkHint: { fontSize: 12, color: colors.textMuted, marginTop: spacing.xs },
+  linkUrl: { fontSize: 12, color: colors.primary, marginTop: spacing.xs },
+  linkActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  linkBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.sm, backgroundColor: colors.surface },
+  linkBtnPrimary: { backgroundColor: colors.primary },
+  linkBtnText: { color: colors.primary, fontWeight: '700', fontSize: 13 },
+  pendingRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
+  pendingChip: { fontSize: 11, fontWeight: '700', color: '#B45309', backgroundColor: '#FEF3C7', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, overflow: 'hidden' },
+  resendBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: colors.primary, borderRadius: 999 },
+  resendText: { fontSize: 11, fontWeight: '700', color: colors.primary },
   addBtn: { backgroundColor: colors.primary, borderRadius: radius.md, paddingHorizontal: spacing.lg, alignItems: 'center', justifyContent: 'center' },
   addBtnText: { color: colors.textInverse, fontWeight: '700' },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, marginBottom: spacing.sm },

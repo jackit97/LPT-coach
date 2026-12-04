@@ -3,6 +3,7 @@ import { db } from '../db.js';
 import { authenticate, roleCheck } from '../auth.js';
 import { sendVerificationEmail, PRIVACY_VERSION } from './auth.js';
 import { emailConfigured } from '../lib/mailer.js';
+import { invitePending, issueInvite, lockedPasswordHash } from '../lib/invites.js';
 
 const app = new Hono();
 app.use('*', authenticate());
@@ -213,11 +214,75 @@ app.get('/clients', roleCheck('personal_trainer'), async (c) => {
     const flags = await sql`SELECT utenteid, progressi_visibile FROM utenti WHERE utenteid = ANY(${rows.map((row) => row.utenteid)})`;
     progress = new Map(flags.map((row) => [row.utenteid, row.progressi_visibile !== false]));
   } catch { /* migrazione 20261205 non applicata */ }
+  let pending = new Map();
+  try {
+    const invites = await sql`SELECT utenteid, invito_token_hash, invito_accettato_at, invito_inviato_at FROM utenti WHERE utenteid = ANY(${rows.map((row) => row.utenteid)})`;
+    pending = new Map(invites.filter(invitePending).map((row) => [row.utenteid, row.invito_inviato_at]));
+  } catch { /* migrazione 20261209 non applicata */ }
   return c.json(rows.map(({ endurance_visibile: visible, dieta_visibile: dietVisible, ...row }) => ({
     ...row, endurance_visible: visible === true || visible === false ? visible : fallback, dieta_visible: dietVisible !== false,
     forza_visible: strength.has(row.utenteid) ? strength.get(row.utenteid) : true,
     progressi_visible: progress.has(row.utenteid) ? progress.get(row.utenteid) : true,
+    invito_in_attesa: pending.has(row.utenteid), invito_inviato_at: pending.get(row.utenteid) || null,
   })));
+});
+
+// Coach: invita un nuovo atleta senza che si registri da solo.
+// POST /users/clients/invite { nome, cognome, email } -> crea l'account, lo collega al coach e manda il link di attivazione.
+// Se l'email e' gia' di un atleta registrato, lo collega e basta.
+app.post('/clients/invite', roleCheck('personal_trainer'), async (c) => {
+  const user = c.get('user');
+  const body = await c.req.json().catch(() => ({}));
+  const nome = String(body.nome || '').trim().slice(0, 100);
+  const cognome = String(body.cognome || '').trim().slice(0, 100);
+  const email = String(body.email || '').trim().toLowerCase();
+  if (!nome || !email) return c.json({ message: 'Scrivi almeno nome ed email dell\'atleta' }, 400);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return c.json({ message: 'Email non valida' }, 400);
+  const sql = db(c.env);
+  const coach = (await sql`SELECT utenteid, TRIM(CONCAT_WS(' ', nome, cognome)) AS nome FROM utenti WHERE utenteid = ${user.userId}`)[0];
+
+  const found = await sql`SELECT utenteid, nome, email, ruolo, invito_token_hash, invito_accettato_at FROM utenti WHERE LOWER(TRIM(email)) = ${email} LIMIT 1`;
+  let athlete = found[0];
+  if (athlete && athlete.ruolo !== 'cliente') return c.json({ message: 'Questa email appartiene a un coach, non a un atleta' }, 400);
+  if (athlete && !invitePending(athlete)) {
+    // atleta gia' registrato: basta collegarlo
+    await sql`
+      INSERT INTO pt_clienti (pt_userid, cliente_userid, attivo) VALUES (${user.userId}, ${athlete.utenteid}, 1)
+      ON CONFLICT (pt_userid, cliente_userid) DO UPDATE SET attivo = 1
+    `;
+    return c.json({ message: `${athlete.nome} ha già un account: l'ho aggiunto ai tuoi atleti`, utenteid: athlete.utenteid, giaRegistrato: true });
+  }
+  if (!athlete) {
+    const inserted = await sql`
+      INSERT INTO utenti (nome, cognome, email, passwordhash, ruolo, dataregistrazione, invitato_da)
+      VALUES (${nome}, ${cognome || null}, ${email}, ${lockedPasswordHash()}, 'cliente', NOW(), ${user.userId})
+      RETURNING utenteid, nome, email
+    `;
+    athlete = inserted[0];
+  }
+  await sql`
+    INSERT INTO pt_clienti (pt_userid, cliente_userid, attivo) VALUES (${user.userId}, ${athlete.utenteid}, 1)
+    ON CONFLICT (pt_userid, cliente_userid) DO UPDATE SET attivo = 1
+  `;
+  const { link, emailSent } = await issueInvite(c.env, sql, { athlete, coach });
+  return c.json({
+    message: emailSent ? `Invito inviato a ${athlete.email}` : `${athlete.nome} aggiunto: manda tu il link di invito`,
+    utenteid: athlete.utenteid, link, emailSent,
+  }, 201);
+});
+
+// POST /users/clients/:id/invite — nuovo link per un atleta che non ha ancora attivato l'account
+app.post('/clients/:id{[0-9]+}/invite', roleCheck('personal_trainer'), async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const athleteId = Number(c.req.param('id'));
+  const linked = await sql`SELECT 1 FROM pt_clienti WHERE pt_userid = ${user.userId} AND cliente_userid = ${athleteId} AND attivo = 1`;
+  if (!linked.length) return c.json({ message: 'Accesso negato' }, 403);
+  const athlete = (await sql`SELECT utenteid, nome, email, invito_token_hash, invito_accettato_at FROM utenti WHERE utenteid = ${athleteId}`)[0];
+  if (!invitePending(athlete)) return c.json({ message: 'L\'atleta ha già attivato il suo account' }, 400);
+  const coach = (await sql`SELECT utenteid, TRIM(CONCAT_WS(' ', nome, cognome)) AS nome FROM utenti WHERE utenteid = ${user.userId}`)[0];
+  const { link, emailSent } = await issueInvite(c.env, sql, { athlete, coach });
+  return c.json({ message: emailSent ? `Nuovo invito inviato a ${athlete.email}` : 'Nuovo link pronto da inviare', link, emailSent });
 });
 
 // Coach: attach an existing athlete (by email) to their client list
