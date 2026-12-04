@@ -413,6 +413,7 @@ function MoreStack() {
   return (
     <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="MoreHome" component={MoreScreen} options={{ title: 'Altro', headerLeft: () => null }} />
+      <Stack.Screen name="Anamnesis" component={AnamnesisScreen} options={{ title: 'Anamnesi' }} />
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profilo' }} />
       <Stack.Screen name="Feedback" component={FeedbackScreen} options={{ title: 'Feedback / errori app' }} />
       <Stack.Screen name="Privacy" component={PrivacyScreen} options={{ title: 'Privacy' }} />

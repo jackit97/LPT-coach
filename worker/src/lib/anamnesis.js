@@ -1,4 +1,5 @@
-// Campi dell'anamnesi (uguali nel worker): una scheda per la palestra e una per la nutrizione
+// Campi dell'anamnesi (uguali nel worker): una scheda per la palestra e una per la nutrizione.
+// L'atleta compila tutti i campi tranne quelli coachOnly, che sono note riservate del coach.
 export const ANAMNESIS_SECTIONS = [
   {
     key: 'palestra',
@@ -14,6 +15,7 @@ export const ANAMNESIS_SECTIONS = [
       { key: 'preferenze', label: 'Preferenze (esercizi e attività graditi o da evitare)' },
       { key: 'criticita', label: 'Criticità e attenzioni' },
       { key: 'note', label: 'Altre note' },
+      { key: 'note_coach', label: 'Note del coach (riservate)', coachOnly: true },
     ],
   },
   {
@@ -30,6 +32,7 @@ export const ANAMNESIS_SECTIONS = [
       { key: 'integratori', label: 'Integratori' },
       { key: 'criticita', label: 'Criticità (fame, digestione, sgarri)' },
       { key: 'note', label: 'Altre note' },
+      { key: 'note_coach', label: 'Note del coach (riservate)', coachOnly: true },
     ],
   },
 ];

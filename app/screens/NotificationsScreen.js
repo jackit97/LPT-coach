@@ -34,6 +34,7 @@ const TARGET_TABS = {
   StrengthHome: 'StrengthTab',
   PaymentsHome: 'PaymentsTab',
   DevFeedback: 'DevFeedbackTab',
+  Anamnesis: 'HomeTab',
 };
 
 function timeAgo(value) {

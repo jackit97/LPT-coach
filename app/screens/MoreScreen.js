@@ -17,6 +17,7 @@ export function moreSections({ isCoach, enduranceEnabled, progressEnabled = true
     // Solo coach: gli atleti vedono i video dentro le schede, toccando l'esercizio
     isCoach && { tab: 'VideosTab', screen: 'VideosHome', icon: 'play-circle', color: '#DC2626', title: 'Video tutorial', desc: 'Carica i video e collegali agli esercizi' },
     isCoach && { tab: 'ExercisesTab', screen: 'ExercisesHome', icon: 'list', color: '#4F46E5', title: 'Catalogo esercizi', desc: 'Aggiungi, rinomina o elimina gli esercizi' },
+    !isCoach && { tab: 'MoreTab', screen: 'Anamnesis', icon: 'clipboard', color: '#0F766E', title: 'Anamnesi', desc: 'Salute, abitudini e preferenze per il tuo coach' },
     { tab: 'NotificationsTab', screen: 'NotificationsHome', icon: 'notifications', color: '#2563EB', title: 'Notifiche', desc: 'Novità su allenamenti, check e diete' },
     { tab: 'PaymentsTab', screen: 'PaymentsHome', icon: 'card', color: '#EA580C', title: 'Pagamenti', desc: isCoach ? 'Scadenze e incassi degli atleti' : 'Le tue scadenze' },
   ].filter(Boolean);

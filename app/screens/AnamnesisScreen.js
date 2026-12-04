@@ -4,14 +4,18 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../api/client';
 import { colors, spacing, radius, typography } from '../theme';
 import { ANAMNESIS_SECTIONS } from '../utils/anamnesis';
+import { useAuth } from '../context/AuthContext';
 
 const emptyData = () => Object.fromEntries(ANAMNESIS_SECTIONS.map((section) => [section.key, {}]));
 const fmtUpdated = (value) => new Date(value).toLocaleString('it-IT', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-const filledCount = (values) => Object.values(values || {}).filter((value) => String(value || '').trim()).length;
+const filledCount = (values, fields) => fields.filter((field) => String(values?.[field.key] || '').trim()).length;
 
-// Coach: anamnesi del cliente (palestra e nutrizione). Note private, l'atleta non le vede.
+// Anamnesi del cliente (palestra e nutrizione): l'atleta compila la sua, il coach la integra
+// e ha in piu' le note riservate (campi coachOnly) che l'atleta non vede.
 export default function AnamnesisScreen({ route, navigation }) {
-  const athleteId = Number(route.params?.athleteId);
+  const { user } = useAuth();
+  const isCoach = user?.ruolo !== 'cliente';
+  const athleteId = isCoach ? Number(route.params?.athleteId) : user?.id;
   const [data, setData] = useState(emptyData);
   const [saved, setSaved] = useState(emptyData);
   const [meta, setMeta] = useState({ updated_at: null, updated_by: null });
@@ -26,7 +30,7 @@ export default function AnamnesisScreen({ route, navigation }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const { data: res } = await api.get('/anamnesi', { params: { utenteId: athleteId } });
+      const { data: res } = await api.get('/anamnesi', { params: isCoach ? { utenteId: athleteId } : {} });
       const values = { ...emptyData(), ...(res?.dati || {}) };
       setData(values);
       setSaved(values);
@@ -37,7 +41,7 @@ export default function AnamnesisScreen({ route, navigation }) {
     } finally {
       setLoading(false);
     }
-  }, [athleteId]);
+  }, [athleteId, isCoach]);
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
@@ -59,7 +63,7 @@ export default function AnamnesisScreen({ route, navigation }) {
   const save = async () => {
     setSaving(true);
     try {
-      const { data: res } = await api.put('/anamnesi', { utenteId: athleteId, dati: data });
+      const { data: res } = await api.put('/anamnesi', isCoach ? { utenteId: athleteId, dati: data } : { dati: data });
       const values = { ...emptyData(), ...(res?.dati || {}) };
       setData(values);
       setSaved(values);
@@ -88,12 +92,13 @@ export default function AnamnesisScreen({ route, navigation }) {
       <View style={styles.tabs}>
         {ANAMNESIS_SECTIONS.map((item) => {
           const active = item.key === current.key;
-          const count = filledCount(data[item.key]);
+          const fields = item.fields.filter((field) => isCoach || !field.coachOnly);
+          const count = filledCount(data[item.key], fields);
           return (
             <Pressable key={item.key} style={[styles.tab, active && styles.tabActive]} onPress={() => setSection(item.key)} accessibilityRole="tab" accessibilityState={{ selected: active }}>
               <Ionicons name={item.icon} size={16} color={active ? '#fff' : colors.primary} />
               <Text style={[styles.tabText, active && styles.tabTextActive]}>{item.label}</Text>
-              {count > 0 && <Text style={[styles.tabCount, active && styles.tabCountActive]}>{count}/{item.fields.length}</Text>}
+              {count > 0 && <Text style={[styles.tabCount, active && styles.tabCountActive]}>{count}/{fields.length}</Text>}
             </Pressable>
           );
         })}
@@ -102,13 +107,18 @@ export default function AnamnesisScreen({ route, navigation }) {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.privacy}>
           <Ionicons name="lock-closed" size={14} color={colors.textMuted} />
-          <Text style={styles.privacyText}>Visibile solo a te, l'atleta non vede l'anamnesi.</Text>
+          <Text style={styles.privacyText}>{isCoach
+            ? 'L\'atleta può compilare e modificare questi campi. Le note del coach sono visibili solo a te.'
+            : 'Queste informazioni le vede solo il tuo coach: servono per impostare allenamenti e alimentazione su misura per te.'}</Text>
         </View>
-        {current.fields.map((field) => (
+        {current.fields.filter((field) => isCoach || !field.coachOnly).map((field) => (
           <View key={field.key} style={styles.field}>
-            <Text style={styles.label}>{field.label}</Text>
+            <View style={styles.labelRow}>
+              {field.coachOnly && <Ionicons name="lock-closed" size={12} color="#B45309" />}
+              <Text style={[styles.label, field.coachOnly && styles.labelCoach]}>{field.label}</Text>
+            </View>
             <TextInput
-              style={styles.input}
+              style={[styles.input, field.coachOnly && styles.inputCoach]}
               value={data[current.key]?.[field.key] || ''}
               onChangeText={(value) => setField(current.key, field.key, value)}
               multiline
@@ -153,7 +163,10 @@ const styles = StyleSheet.create({
   privacy: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: spacing.md },
   privacyText: { color: colors.textMuted, fontSize: 12 },
   field: { marginBottom: spacing.md },
-  label: { fontSize: 13, fontWeight: '700', color: colors.text, marginBottom: 4 },
+  labelRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 },
+  label: { fontSize: 13, fontWeight: '700', color: colors.text },
+  labelCoach: { color: '#B45309' },
+  inputCoach: { backgroundColor: '#FFFBEB', borderColor: '#FCD34D' },
   input: { minHeight: 72, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface, padding: spacing.md, fontSize: 15, color: colors.text, lineHeight: 21 },
   updated: { color: colors.textMuted, fontSize: 12, textAlign: 'center', marginTop: spacing.sm },
   footer: { padding: spacing.md, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border },
