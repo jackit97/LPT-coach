@@ -849,6 +849,37 @@ app.put('/exercises/:id{[0-9]+}/sets', async (c) => {
 });
 
 // GET /calendar/:id - full detail (exercises + feedback)
+// GET /calendar/search?q=&utenteId= — allenamenti svolti che contengono tutte le parole chiave
+// nel titolo o nella descrizione (anche nome e descrizione dell'attivita' arrivata dall'orologio)
+app.get('/search', async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  let utenteId = user.ruolo === 'cliente' ? user.userId : Number(c.req.query('utenteId'));
+  if (!utenteId) return c.json({ message: 'utenteId richiesto per il coach' }, 400);
+  if (user.ruolo !== 'cliente' && !await assertCoachOwnsAthlete(sql, user.userId, utenteId)) return c.json({ message: 'Accesso negato' }, 403);
+  const words = String(c.req.query('q') || '').toLowerCase().split(/\s+/).map((word) => word.trim()).filter((word) => word.length >= 2).slice(0, 6);
+  if (!words.length) return c.json([]);
+  // le parole valgono come testo semplice: % e _ non fanno da jolly
+  const patterns = words.map((word) => `%${word.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`);
+  const rows = await sql`
+    SELECT w.workout_id, to_char(w.data, 'YYYY-MM-DD') AS data, w.tipo, w.sport, w.titolo, w.descrizione, w.durata_minuti, w.durata_secondi, w.distance_km,
+           w.external_provider, to_jsonb(w)->>'descrizione_attivita' AS descrizione_attivita, to_jsonb(w)->>'external_name' AS external_name,
+           f.durata_effettiva_minuti
+    FROM calendar_workouts w
+    LEFT JOIN workout_feedback f ON f.workout_id = w.workout_id AND f.utenteid = w.utenteid
+    WHERE w.utenteid = ${utenteId}
+      AND (w.stato = 'completato' OR f.completato = 1)
+      AND w.tipo NOT IN ('riposo', 'dieta', 'scadenza_dieta', 'scheda', 'scadenza_scheda', 'pagamento')
+      AND (
+        SELECT bool_and(LOWER(CONCAT_WS(' ', w.titolo, w.descrizione, to_jsonb(w)->>'descrizione_attivita', to_jsonb(w)->>'external_name')) LIKE pattern)
+        FROM unnest(${patterns}::text[]) AS pattern
+      )
+    ORDER BY w.data DESC, w.workout_id DESC
+    LIMIT 100
+  `;
+  return c.json(rows);
+});
+
 app.get('/:id', async (c) => {
   const user = c.get('user');
   const sql = db(c.env);

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ActivityIndicator, RefreshControl, ScrollView, Alert, Platform, Linking, useWindowDimensions } from 'react-native';
+import { View, Text, StyleSheet, Pressable, ActivityIndicator, RefreshControl, ScrollView, Alert, Platform, Linking, useWindowDimensions, TextInput } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import api from '../api/client';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,7 +11,7 @@ import CalendarAgenda from '../components/CalendarAgenda';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import AthletePicker from '../components/AthletePicker';
 import LoadChart from '../components/LoadChart';
-import { colors, spacing, radius, typography } from '../theme';
+import { colors, spacing, radius, typography, workoutTypeColors } from '../theme';
 import { toISODate, startOfWeek, addDays } from '../utils/dates';
 import { performanceStatus, formatShortDuration } from '../utils/endurance';
 import { fullName } from '../utils/names';
@@ -22,6 +22,34 @@ const PRIORITY_COLORS = { alta: '#dc2626', media: '#d97706', bassa: '#64748b' };
 const WEEKS_SHOWN = 5;
 const VIEW_KEY = 'lptcoach_calendar_view'; // 'griglia' | 'elenco' (scelta salvata sul dispositivo)
 const EVENT_TYPES = ['dieta', 'scadenza_dieta', 'scheda', 'scadenza_scheda', 'pagamento'];
+
+const fmtSearchDay = (iso) => new Date(`${String(iso).slice(0, 10)}T12:00:00`).toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+const searchWords = (text) => String(text || '').toLowerCase().split(/\s+/).filter((word) => word.length >= 2);
+
+// testo con le parole cercate in grassetto
+function Highlighted({ text, words, style, numberOfLines }) {
+  const value = String(text || '');
+  if (!words.length || !value) return <Text style={style} numberOfLines={numberOfLines}>{value}</Text>;
+  const escaped = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const parts = value.split(new RegExp(`(${escaped.join('|')})`, 'gi'));
+  return (
+    <Text style={style} numberOfLines={numberOfLines}>
+      {parts.map((part, index) => (words.includes(part.toLowerCase())
+        ? <Text key={index} style={styles.searchMatch}>{part}</Text>
+        : part))}
+    </Text>
+  );
+}
+
+// parte della descrizione attorno alla prima parola trovata
+function snippet(text, words) {
+  const value = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!value) return '';
+  const lower = value.toLowerCase();
+  const at = words.map((word) => lower.indexOf(word)).filter((index) => index >= 0).sort((a, b) => a - b)[0];
+  if (at === undefined || at < 60) return value;
+  return `…${value.slice(at - 40)}`;
+}
 
 const fmtDay = (d) => d.toLocaleDateString('it-IT', { day: '2-digit', month: 'short' });
 
@@ -41,6 +69,33 @@ export default function CalendarScreen({ navigation }) {
   const [showAllAlerts, setShowAllAlerts] = useState(false);
   const [statsOpen, setStatsOpen] = useState(true);
   const [loadError, setLoadError] = useState(null);
+
+  // Ricerca degli allenamenti svolti per parole chiave (titolo e descrizione)
+  const [searchText, setSearchText] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState(null);
+  const words = useMemo(() => searchWords(searchText), [searchText]);
+  const searchActive = words.length > 0;
+  useEffect(() => {
+    if (!searchActive || !targetUserId) { setSearchResults([]); setSearching(false); setSearchError(null); return undefined; }
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await api.get('/calendar/search', { params: { utenteId: targetUserId, q: words.join(' ') } });
+        if (cancelled) return;
+        setSearchResults((data || []).filter((w) => (enduranceEnabled || w.tipo !== 'endurance') && (strengthEnabled || !['forza', 'funzionale'].includes(w.tipo))));
+        setSearchError(null);
+      } catch (e) {
+        if (!cancelled) setSearchError(e?.response?.data?.message || 'Ricerca non riuscita.');
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 350);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [words, searchActive, targetUserId, enduranceEnabled, strengthEnabled]);
+  useEffect(() => { setSearchText(''); }, [targetUserId]);
 
   // Vista del calendario: griglia (mese) o elenco (giorni in verticale). Senza scelta salvata:
   // elenco sugli schermi stretti (telefono), griglia sugli schermi larghi.
@@ -340,7 +395,26 @@ export default function CalendarScreen({ navigation }) {
         </View>
       </View>
 
-      {isCoach && (
+      <View style={styles.searchBar}>
+        <Ionicons name="search" size={16} color={colors.textMuted} />
+        <TextInput
+          style={styles.searchInput}
+          value={searchText}
+          onChangeText={setSearchText}
+          placeholder="Cerca negli allenamenti svolti"
+          placeholderTextColor={colors.textMuted}
+          returnKeyType="search"
+          autoCorrect={false}
+          accessibilityLabel="Cerca negli allenamenti svolti per titolo o descrizione"
+        />
+        {!!searchText && (
+          <Pressable onPress={() => setSearchText('')} hitSlop={8} accessibilityLabel="Cancella ricerca">
+            <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+          </Pressable>
+        )}
+      </View>
+
+      {isCoach && !searchActive && (
         <View style={styles.modeBar}>
           {[['normal', 'Normale'], ['move', 'Sposta'], ['copy', 'Duplica']].map(([key, label]) => (
             <Pressable key={key} onPress={() => setModeAndReset(key)} style={[styles.modeBtn, mode === key && styles.modeBtnActive]}>
@@ -355,7 +429,35 @@ export default function CalendarScreen({ navigation }) {
         </View>
       )}
 
-      {loading ? (
+      {searchActive ? (
+        <ScrollView contentContainerStyle={styles.calendarWrap} keyboardShouldPersistTaps="handled">
+          <Text style={styles.searchSummary}>
+            {searching ? 'Ricerca in corso…' : searchError || (searchResults.length
+              ? (searchResults.length === 1 ? '1 allenamento svolto trovato' : `${searchResults.length}${searchResults.length === 100 ? '+' : ''} allenamenti svolti trovati`)
+              : 'Nessun allenamento svolto contiene queste parole nel titolo o nella descrizione.')}
+          </Text>
+          {!searching && searchResults.map((workout) => {
+            const description = [workout.descrizione_attivita, workout.descrizione].filter(Boolean).join(' · ');
+            const seconds = workout.durata_effettiva_minuti ? workout.durata_effettiva_minuti * 60 : (workout.durata_secondi || (workout.durata_minuti || 0) * 60);
+            const meta = [
+              seconds ? formatShortDuration(seconds) : null,
+              Number(workout.distance_km) ? `${String(Number(workout.distance_km)).replace('.', ',')} km` : null,
+            ].filter(Boolean).join(' · ');
+            return (
+              <Pressable key={workout.workout_id} style={styles.searchRow} onPress={() => goToDetail(workout)}>
+                <View style={[styles.searchDot, { backgroundColor: workoutTypeColors[workout.tipo] || colors.textMuted }]} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.searchDate}>{fmtSearchDay(workout.data)}{meta ? ` · ${meta}` : ''}</Text>
+                  <Highlighted text={workout.titolo} words={words} style={styles.searchTitle} numberOfLines={2} />
+                  {!!description && <Highlighted text={snippet(description, words)} words={words} style={styles.searchDesc} numberOfLines={2} />}
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+              </Pressable>
+            );
+          })}
+          {searching && <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.md }} />}
+        </ScrollView>
+      ) : loading ? (
         <View style={styles.center}><ActivityIndicator color={colors.primary} size="large" /></View>
       ) : (
         <ScrollView
@@ -510,6 +612,15 @@ const styles = StyleSheet.create({
   viewBtnText: { fontSize: 11, fontWeight: '800', color: colors.primary },
   moreWeeks: { alignSelf: 'center', marginTop: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.primaryLight },
   moreWeeksText: { color: colors.primary, fontWeight: '800', fontSize: 13 },
+  searchBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, paddingHorizontal: spacing.lg, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border },
+  searchInput: { flex: 1, fontSize: 14, color: colors.text, paddingVertical: 6, outlineStyle: 'none' },
+  searchSummary: { color: colors.textMuted, fontSize: 13, marginBottom: spacing.sm },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.sm },
+  searchDot: { width: 10, height: 10, borderRadius: 5 },
+  searchDate: { color: colors.textMuted, fontSize: 12, marginBottom: 2 },
+  searchTitle: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  searchDesc: { color: colors.textMuted, fontSize: 13, marginTop: 2 },
+  searchMatch: { fontWeight: '800', color: colors.primary, backgroundColor: '#FEF3C7' },
   modeBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
   modeBtn: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.surfaceAlt },
   modeBtnActive: { backgroundColor: colors.primary },
