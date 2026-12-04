@@ -54,6 +54,7 @@ export default function AthleteHubScreen({ route, navigation }) {
   };
   const tiles = [
     { key: 'cal', label: 'Calendario', hint: 'Allenamenti e feedback', icon: 'calendar', color: '#2563EB', onPress: () => open('CalendarTab', 'Calendar') },
+    { key: 'anamnesi', label: 'Anamnesi', hint: 'Problematiche, preferenze, criticità', icon: 'clipboard', color: '#0F766E', onPress: () => navigation.navigate('Anamnesis', { athleteId, athleteName: fullName(athlete) }) },
     { key: 'pesi', label: 'Pesistica', hint: 'Schede palestra', icon: 'barbell', color: '#1D4ED8', onPress: () => open('StrengthTab', 'StrengthHome') },
     endurance && { key: 'piani', label: 'Piani endurance', hint: 'Periodizzazione', icon: 'bicycle', color: '#16A34A', onPress: () => open('EnduranceTab', 'EnduranceHome') },
     endurance && { key: 'zone', label: 'Zone e test', hint: 'FC, passo, potenza', icon: 'speedometer', color: '#F59E0B', onPress: () => open('ZonesTab', 'ZonesHome') },

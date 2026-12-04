@@ -78,6 +78,7 @@ import CoachHomeScreen from './screens/CoachHomeScreen';
 import AthleteHubScreen from './screens/AthleteHubScreen';
 import AthleteHomeScreen from './screens/AthleteHomeScreen';
 import CoachTipsScreen from './screens/CoachTipsScreen';
+import AnamnesisScreen from './screens/AnamnesisScreen';
 import ReportDetailScreen from './screens/ReportDetailScreen';
 import CheckDetailScreen from './screens/CheckDetailScreen';
 import NotificationsScreen from './screens/NotificationsScreen';
@@ -235,6 +236,7 @@ function CoachHomeStack() {
       <Stack.Screen name="CoachHome" component={CoachHomeScreen} options={{ title: 'Home' }} />
       <Stack.Screen name="AthleteHub" component={AthleteHubScreen} options={{ title: 'Atleta' }} />
       <Stack.Screen name="CoachTips" component={CoachTipsScreen} options={{ title: 'Consigli' }} />
+      <Stack.Screen name="Anamnesis" component={AnamnesisScreen} options={{ title: 'Anamnesi' }} />
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profilo' }} />
       <Stack.Screen name="Feedback" component={FeedbackScreen} options={{ title: 'Feedback / errori app' }} />
       <Stack.Screen name="Privacy" component={PrivacyScreen} options={{ title: 'Privacy' }} />
