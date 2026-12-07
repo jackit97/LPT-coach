@@ -207,6 +207,7 @@ function LibraryStack() {
     <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="LibraryHome" component={LibraryScreen} options={{ title: 'Libreria' }} />
       <Stack.Screen name="PlanEditor" component={PlanEditorScreen} options={{ title: 'Piano' }} />
+      <Stack.Screen name="LibrarySheetEditor" component={StrengthSheetEditorScreen} options={{ title: 'Scheda in libreria' }} />
       <Stack.Screen name="WorkoutEditor" component={WorkoutEditorScreen} options={{ title: 'Allenamento' }} />
       <Stack.Screen name="EnduranceWorkoutEditor" component={EnduranceWorkoutEditorScreen} options={{ title: 'Allenamento endurance' }} />
       <Stack.Screen name="FunctionalWorkoutEditor" component={FunctionalWorkoutEditorScreen} options={{ title: 'Allenamento funzionale' }} />

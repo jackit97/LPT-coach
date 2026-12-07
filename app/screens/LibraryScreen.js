@@ -1,9 +1,11 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, Pressable, TextInput, ActivityIndicator, Alert, Modal, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, FlatList, Pressable, TextInput, ActivityIndicator, Alert, Modal, ScrollView, useWindowDimensions } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../api/client';
 import AssignModal from '../components/AssignModal';
+import { useAthlete } from '../context/AthleteContext';
+import { fullName } from '../utils/names';
 import ExercisesScreen from './ExercisesScreen';
 import VideosScreen from './VideosScreen';
 import { colors, spacing, radius, typography, workoutTypeColors } from '../theme';
@@ -13,6 +15,7 @@ import TypeIcon from '../components/TypeIcon';
 
 const SECTIONS = [
   { key: 'allenamenti', label: 'Allenamenti', icon: 'barbell' },
+  { key: 'schede', label: 'Schede', icon: 'clipboard' },
   { key: 'piani', label: 'Piani', icon: 'calendar' },
   { key: 'esercizi', label: 'Esercizi', icon: 'list' },
   { key: 'video', label: 'Video', icon: 'play-circle' },
@@ -57,14 +60,21 @@ export default function LibraryScreen({ navigation, route }) {
   const [query, setQuery] = useState('');
   const [newOpen, setNewOpen] = useState(false);
   const [assign, setAssign] = useState(null); // { mode, item }
+  const [sheets, setSheets] = useState([]);
+  const [sheetToAssign, setSheetToAssign] = useState(null);
+  const { clients, setSelectedAthlete } = useAthlete();
+  // sul telefono le 5 sezioni stanno in riga solo senza icone
+  const narrow = useWindowDimensions().width < 520;
 
   const load = useCallback(async () => {
     try {
-      const [workouts, planList, legacyList] = await Promise.all([
+      const [workouts, planList, legacyList, sheetList] = await Promise.all([
         api.get('/workouts/templates/mine').then((r) => r.data || []).catch(() => []),
         api.get('/workouts/plans/mine').then((r) => r.data || []).catch(() => []),
         api.get('/endurance/templates/mine').then((r) => r.data || []).catch(() => []),
+        api.get('/library-sheets').then((r) => r.data || []).catch(() => []),
       ]);
+      setSheets(sheetList);
       setTemplates(workouts);
       setPlans(planList);
       setLegacy(legacyList);
@@ -110,6 +120,64 @@ export default function LibraryScreen({ navigation, route }) {
     { text: 'Annulla', style: 'cancel' },
     { text: 'Elimina', style: 'destructive', onPress: async () => { try { await api.delete(`/workouts/plans/${plan.plan_id}`); load(); } catch (e) { Alert.alert('Errore', e?.response?.data?.message || 'Impossibile eliminare'); } } },
   ]);
+
+  // ---- Schede palestra complete ----
+  const openSheetEditor = (sheet) => navigation.navigate('LibrarySheetEditor', { templateMode: true, librarySheet: sheet || null });
+  const duplicateSheet = async (sheet) => {
+    try {
+      const { data } = await api.post(`/library-sheets/${sheet.sheet_id}/duplicate`, {});
+      await load();
+      openSheetEditor(data);
+    } catch (e) {
+      Alert.alert('Errore', e?.response?.data?.message || 'Impossibile duplicare la scheda');
+    }
+  };
+  const removeSheet = (sheet) => Alert.alert('Elimina scheda', `Eliminare "${sheet.nome}" dalla libreria? Le schede già assegnate agli atleti restano.`, [
+    { text: 'Annulla', style: 'cancel' },
+    { text: 'Elimina', style: 'destructive', onPress: async () => { try { await api.delete(`/library-sheets/${sheet.sheet_id}`); load(); } catch (e) { Alert.alert('Errore', e?.response?.data?.message || 'Impossibile eliminare'); } } },
+  ]);
+  // assegnazione: si sceglie l'atleta e si apre l'editor della scheda gia' compilato, dove si mettono le date
+  const assignSheetTo = (athlete, sheet) => {
+    setSheetToAssign(null);
+    setSelectedAthlete(athlete);
+    navigation.navigate('StrengthTab', { screen: 'StrengthSheetEditor', params: { fromLibrary: sheet } });
+  };
+  const startAssignSheet = (sheet) => {
+    const preset = athleteId && clients.find((client) => client.utenteid === athleteId);
+    if (preset) assignSheetTo(preset, sheet);
+    else setSheetToAssign(sheet);
+  };
+
+  const renderSheet = ({ item }) => {
+    const exercises = item.giorni.reduce((sum, day) => sum + (day.esercizi?.length || 0), 0);
+    return (
+      <View style={[styles.card, { borderLeftColor: workoutTypeColors.forza || colors.primary }]}>
+        <Text style={typography.h3}>{item.nome}</Text>
+        <Text style={styles.meta}>{item.giorni.length} giornat{item.giorni.length === 1 ? 'a' : 'e'} · {exercises} esercizi</Text>
+        {item.giorni.map((day, index) => (
+          <Text key={index} style={styles.sheetDay} numberOfLines={1}>
+            <Text style={styles.sheetDayName}>{day.nome || `Giorno ${index + 1}`}: </Text>
+            {(day.esercizi || []).map((exercise) => exercise.nome).join(', ') || '—'}
+          </Text>
+        ))}
+        <View style={styles.actions}>
+          <Pressable style={styles.assignBtn} onPress={() => startAssignSheet(item)}>
+            <Ionicons name="paper-plane-outline" size={15} color="#fff" />
+            <Text style={styles.assignText}>Assegna</Text>
+          </Pressable>
+          <Pressable style={styles.iconBtn} onPress={() => openSheetEditor(item)} accessibilityLabel="Modifica">
+            <Ionicons name="create-outline" size={18} color={colors.primary} />
+          </Pressable>
+          <Pressable style={styles.iconBtn} onPress={() => duplicateSheet(item)} accessibilityLabel="Duplica">
+            <Ionicons name="copy-outline" size={18} color={colors.primary} />
+          </Pressable>
+          <Pressable style={[styles.iconBtn, { borderColor: '#FECACA' }]} onPress={() => removeSheet(item)} accessibilityLabel="Elimina">
+            <Ionicons name="trash-outline" size={18} color={colors.danger} />
+          </Pressable>
+        </View>
+      </View>
+    );
+  };
 
   const submitAssign = async (body) => {
     const { mode, item } = assign;
@@ -198,13 +266,13 @@ export default function LibraryScreen({ navigation, route }) {
       <View style={styles.segments}>
         {SECTIONS.map((item) => (
           <Pressable key={item.key} onPress={() => setSection(item.key)} style={[styles.segment, section === item.key && styles.segmentActive]}>
-            <Ionicons name={section === item.key ? item.icon : `${item.icon}-outline`} size={16} color={section === item.key ? colors.primary : colors.textMuted} />
+            {!narrow && <Ionicons name={section === item.key ? item.icon : `${item.icon}-outline`} size={16} color={section === item.key ? colors.primary : colors.textMuted} />}
             <Text style={[styles.segmentText, section === item.key && styles.segmentTextActive]}>{item.label}</Text>
           </Pressable>
         ))}
       </View>
 
-      {!!athleteId && (section === 'allenamenti' || section === 'piani') && (
+      {!!athleteId && (section === 'allenamenti' || section === 'piani' || section === 'schede') && (
         <View style={styles.athleteBar}>
           <Ionicons name="person" size={14} color={colors.primary} />
           <Text style={styles.athleteBarText} numberOfLines={1}>Assegni a {athleteName || 'questo atleta'} (puoi aggiungerne altri)</Text>
@@ -244,6 +312,27 @@ export default function LibraryScreen({ navigation, route }) {
             />
           )}
         </>
+      )}
+
+      {section === 'schede' && (
+        loading ? <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.primary} /> : (
+          <FlatList
+            data={sheets}
+            keyExtractor={(sheet) => String(sheet.sheet_id)}
+            renderItem={renderSheet}
+            contentContainerStyle={{ padding: spacing.lg }}
+            ListHeaderComponent={(
+              <View style={styles.planHeader}>
+                <Text style={[typography.caption, { flex: 1 }]}>Schede palestra complete, con tutte le giornate, da assegnare agli atleti.</Text>
+                <Pressable style={styles.newBtn} onPress={() => openSheetEditor(null)}>
+                  <Ionicons name="add" size={18} color="#fff" />
+                  <Text style={styles.newText}>Nuova scheda</Text>
+                </Pressable>
+              </View>
+            )}
+            ListEmptyComponent={<Text style={styles.empty}>Nessuna scheda. Creane una con «Nuova scheda», oppure apri la scheda di un atleta e tocca «Salva in libreria».</Text>}
+          />
+        )
       )}
 
       {section === 'piani' && (
@@ -294,6 +383,25 @@ export default function LibraryScreen({ navigation, route }) {
         </Pressable>
       </Modal>
 
+      <Modal visible={!!sheetToAssign} transparent animationType="fade" onRequestClose={() => setSheetToAssign(null)}>
+        <Pressable style={styles.overlay} onPress={() => setSheetToAssign(null)}>
+          <View style={styles.newCard}>
+            <Text style={typography.h2}>Assegna scheda</Text>
+            <Text style={[typography.caption, { marginBottom: spacing.sm }]}>A chi assegni «{sheetToAssign?.nome}»? Poi scegli date e programmazione.</Text>
+            <ScrollView style={{ maxHeight: 380 }}>
+              {clients.map((client) => (
+                <Pressable key={client.utenteid} style={styles.newOption} onPress={() => assignSheetTo(client, sheetToAssign)}>
+                  <Ionicons name="person-circle-outline" size={22} color={colors.primary} />
+                  <Text style={styles.newOptionText}>{fullName(client)}</Text>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                </Pressable>
+              ))}
+              {!clients.length && <Text style={styles.empty}>Non hai ancora atleti collegati.</Text>}
+            </ScrollView>
+          </View>
+        </Pressable>
+      </Modal>
+
       <AssignModal
         visible={!!assign}
         mode={assign?.mode === 'plan' ? 'plan' : 'workout'}
@@ -314,6 +422,8 @@ const styles = StyleSheet.create({
   segmentActive: { borderBottomColor: colors.primary },
   segmentText: { fontSize: 12, fontWeight: '700', color: colors.textMuted },
   segmentTextActive: { color: colors.primary },
+  sheetDay: { fontSize: 12, color: colors.textMuted, marginTop: 3 },
+  sheetDayName: { fontWeight: '700', color: colors.text },
   athleteBar: { flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: spacing.lg, marginTop: spacing.md, backgroundColor: colors.primaryLight, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   athleteBarText: { flex: 1, color: colors.primary, fontWeight: '700', fontSize: 13 },
   toolbar: { flexDirection: 'row', gap: spacing.sm, padding: spacing.lg, paddingBottom: spacing.sm },

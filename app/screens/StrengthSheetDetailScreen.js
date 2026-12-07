@@ -14,7 +14,7 @@ export default function StrengthSheetDetailScreen({ route, navigation }) {
   const { isCoach } = useAuth();
   const { targetUserId } = useAthlete();
   const [sheet, setSheet] = useState(route.params.sheet);
-  const [savedDays, setSavedDays] = useState({});
+  const [savedToLibrary, setSavedToLibrary] = useState(false);
   const [openExercise, setOpenExercise] = useState(null);
   const [logDay, setLogDay] = useState(null);
 
@@ -28,12 +28,15 @@ export default function StrengthSheetDetailScreen({ route, navigation }) {
       .catch(() => {});
   }, [isCoach, targetUserId, route.params.sheet.nome]));
 
-  // Ogni giorno della scheda diventa un allenamento di forza riutilizzabile in libreria
-  const saveDayToLibrary = async (day) => {
+  // La scheda intera (tutte le giornate) va in Libreria > Schede, pronta da riassegnare
+  const saveSheetToLibrary = async () => {
     try {
-      await api.post(`/workouts/templates/from-sheet/${day.schedaid}`, {});
-      setSavedDays((current) => ({ ...current, [day.schedaid]: true }));
-      Alert.alert('Libreria', `${sheet.nome} · ${day.nome} salvato in libreria`);
+      await api.post('/library-sheets', {
+        nome: sheet.nome,
+        giorni: sheet.giorni.map((day) => ({ nome: day.nome, note: day.note, esercizi: day.esercizi })),
+      });
+      setSavedToLibrary(true);
+      Alert.alert('Libreria', `"${sheet.nome}" salvata in Libreria › Schede con tutte le ${sheet.giorni.length} giornate.`);
     } catch (error) {
       Alert.alert('Errore', error?.response?.data?.message || 'Impossibile salvare in libreria');
     }
@@ -65,6 +68,9 @@ export default function StrengthSheetDetailScreen({ route, navigation }) {
             <Ionicons name="create-outline" size={16} color="#fff" />
             <Text style={styles.editText}>Modifica scheda</Text>
           </Pressable>
+          <Pressable style={styles.libraryButton} onPress={saveSheetToLibrary} disabled={savedToLibrary}>
+            <Text style={styles.libraryText}>{savedToLibrary ? '✓ In libreria' : 'Salva in libreria'}</Text>
+          </Pressable>
           <Pressable style={styles.deleteButton} onPress={deleteSheet}><Text style={styles.deleteText}>Elimina scheda</Text></Pressable>
         </View>
       )}
@@ -72,7 +78,6 @@ export default function StrengthSheetDetailScreen({ route, navigation }) {
         <View key={day.schedaid} style={styles.day}>
           <View style={styles.dayHeader}>
             <Text style={[typography.h2, { flex: 1 }]}>{day.nome}</Text>
-            {isCoach && <Pressable style={styles.libraryButton} onPress={() => saveDayToLibrary(day)} disabled={savedDays[day.schedaid]}><Text style={styles.libraryText}>{savedDays[day.schedaid] ? '✓ In libreria' : 'Salva in libreria'}</Text></Pressable>}
             {!isCoach && (
               <Pressable style={styles.doneButton} onPress={() => setLogDay(day.schedaid)}>
                 <Ionicons name="checkmark" size={15} color="#fff" />

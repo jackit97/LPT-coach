@@ -45,13 +45,17 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
   const { targetUserId, selectedAthlete } = useAthlete();
   // Programmazione automatica sui giorni di allenamento indicati dall'atleta nel profilo
   const profileDays = parseWeekdays(selectedAthlete?.giorni_allenamento);
-  const [auto, setAuto] = useState(!route.params?.editSheet && profileDays.length > 0);
+  const [auto, setAuto] = useState(!route.params?.editSheet && !route.params?.templateMode && profileDays.length > 0);
   const [weekdays, setWeekdays] = useState(profileDays);
   const toggleWeekday = (day) => setWeekdays((current) => (current.includes(day) ? current.filter((x) => x !== day) : [...current, day].sort()));
   // Modifica di una scheda gia' assegnata (dal dettaglio scheda): stessi campi, salvataggio con PUT
   const editSheet = route.params?.editSheet || null;
   const isEdit = !!editSheet;
-  const [nome, setNome] = useState(editSheet?.nome || '');
+  // Libreria: templateMode = modifica/creazione di una scheda salvata in libreria (senza date ne' atleta);
+  // fromLibrary = nuova scheda per l'atleta partendo da una scheda della libreria
+  const templateMode = !!route.params?.templateMode;
+  const librarySource = route.params?.librarySheet || route.params?.fromLibrary || null;
+  const [nome, setNome] = useState(editSheet?.nome || librarySource?.nome || '');
   const [datainizio, setDatainizio] = useState(editSheet ? String(editSheet.datainizio || '').slice(0, 10) : (route.params?.date || ''));
   const [datafine, setDatafine] = useState(editSheet ? String(editSheet.datafine || '').slice(0, 10) : '');
   const [giorni, setGiorni] = useState(() => (editSheet
@@ -62,7 +66,15 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         recupero: exercise.recupero ?? '', descrizione: exercise.descrizione ?? '', note: exercise.note ?? '', videoUrl: exercise.legacy_video_url || null, superserie: exercise.superserie || null, riscaldamento: exercise.riscaldamento === true,
       })),
     }))
-    : [createDay(0, route.params?.date || '')]));
+    : librarySource?.giorni?.length
+      ? librarySource.giorni.map((day, index) => ({
+        nomeGiorno: day.nome, data: '', daysAfter: index === 0 ? 0 : 2, note: day.note || '', index,
+        esercizi: (day.esercizi?.length ? day.esercizi : [{}]).map((exercise) => newExercise({
+          nome: exercise.nome || '', serie: exercise.serie ?? '', ripetizioni: exercise.ripetizioni ?? '', recupero: exercise.recupero ?? '',
+          descrizione: exercise.descrizione ?? '', note: exercise.note ?? '', videoUrl: exercise.videoUrl || null, superserie: exercise.superserie || null, riscaldamento: exercise.riscaldamento === true,
+        })),
+      }))
+      : [createDay(0, route.params?.date || '')]));
   const [exerciseSearch, setExerciseSearch] = useState({ dayIndex: null, exerciseIndex: null, query: '', results: [] });
   const [saving, setSaving] = useState(false);
   const addDay = () => giorni.length < 7 && setGiorni((current) => { const count = current.length + 1; return [...current, createDay(current.length, current[0]?.data ? distributedDate(current[0].data, current.length, count) : '', 2)].map((day, index) => ({ ...day, data: current[0]?.data ? distributedDate(current[0].data, index, count) : '' })); });
@@ -135,7 +147,30 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
       setSaving(false);
     }
   };
+  // scheda della libreria: solo nome, giornate ed esercizi
+  const saveTemplate = async () => {
+    if (!nome.trim()) return Alert.alert('Errore', 'Dai un nome alla scheda');
+    setSaving(true);
+    try {
+      const body = {
+        nome: nome.trim(),
+        giorni: giorni.map((day, index) => ({
+          nome: day.nomeGiorno || `Giorno ${index + 1}`,
+          note: day.note,
+          esercizi: normalizeSupersets(day.esercizi.filter((exercise) => exercise.nome.trim())).map(({ key, ...exercise }) => exercise),
+        })),
+      };
+      if (route.params?.librarySheet?.sheet_id) await api.put(`/library-sheets/${route.params.librarySheet.sheet_id}`, body);
+      else await api.post('/library-sheets', body);
+      navigation.goBack();
+    } catch (error) {
+      Alert.alert('Errore', error?.response?.data?.message || 'Impossibile salvare la scheda in libreria');
+    } finally {
+      setSaving(false);
+    }
+  };
   const save = async () => {
+    if (templateMode) return saveTemplate();
     if (isEdit) return saveEdit();
     if (!nome.trim() || !datainizio || !datafine || (!auto && !giorni.some((day) => day.data))) return Alert.alert('Errore', 'Inserisci nome scheda, data inizio e data scadenza');
     if (auto && !weekdays.length) return Alert.alert('Errore', 'Scegli i giorni della settimana in cui l\'atleta si allena');
@@ -151,14 +186,16 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
     finally { setSaving(false); }
   };
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-    <Text style={typography.h1}>{isEdit ? 'Modifica scheda' : 'Nuova scheda pesistica'}</Text>
+    <Text style={typography.h1}>{templateMode ? (route.params?.librarySheet?.sheet_id ? 'Scheda in libreria' : 'Nuova scheda in libreria') : isEdit ? 'Modifica scheda' : 'Nuova scheda pesistica'}</Text>
+    {templateMode && <Text style={styles.editHint}>Le schede della libreria non hanno date: le scegli quando la assegni a un atleta.</Text>}
+    {!!route.params?.fromLibrary && <Text style={styles.editHint}>Scheda presa dalla libreria: scegli le date, cambia quello che serve per questo atleta e salva.</Text>}
     {isEdit && <Text style={styles.editHint}>Le modifiche valgono per gli allenamenti in programma da domani in poi; quelli già svolti restano com'erano.</Text>}
     <Text style={styles.label}>Nome scheda</Text><TextInput value={nome} onChangeText={setNome} style={styles.input} placeholder="Nome scheda" />
-    {isEdit
+    {templateMode ? null : isEdit
       ? <Text style={styles.label}>Inizio scheda: {datainizio ? datainizio.split('-').reverse().join('/') : '—'}{editSheet.programmazione === 'auto' ? ' · programmazione automatica' : ''}</Text>
       : <><Text style={styles.label}>Data inizio scheda</Text><DateField value={datainizio} onChange={updateStartDate} placeholder="Seleziona data inizio" /></>}
-    <Text style={styles.label}>Data scadenza scheda</Text><DateField value={datafine} onChange={setDatafine} placeholder="Seleziona scadenza" />
-    {!isEdit && <View style={styles.autoCard}>
+    {!templateMode && <><Text style={styles.label}>Data scadenza scheda</Text><DateField value={datafine} onChange={setDatafine} placeholder="Seleziona scadenza" /></>}
+    {!isEdit && !templateMode && <View style={styles.autoCard}>
       <View style={styles.autoRow}>
         <View style={{ flex: 1 }}>
           <Text style={styles.autoTitle}>Programmazione automatica</Text>
@@ -195,8 +232,8 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
     </View>}
     {giorni.map((day, dayIndex) => <View key={dayIndex} style={styles.dayCard}>
       <Text style={typography.h2}>{day.nomeGiorno || `Giorno ${dayIndex + 1}`}</Text>
-      {!auto && !isEdit && <><Text style={styles.label}>Data calcolata</Text><DateField value={day.data} onChange={(value) => updateDay(dayIndex, 'data', value)} /></>}
-      {!auto && !isEdit && dayIndex > 0 && <><Text style={styles.label}>Dopo quanti giorni dal giorno precedente?</Text><TextInput value={String(day.daysAfter)} onChangeText={(value) => updateDayInterval(dayIndex, value)} keyboardType="numeric" style={styles.input} placeholder="Giorni" /></>}
+      {!auto && !isEdit && !templateMode && <><Text style={styles.label}>Data calcolata</Text><DateField value={day.data} onChange={(value) => updateDay(dayIndex, 'data', value)} /></>}
+      {!auto && !isEdit && !templateMode && dayIndex > 0 && <><Text style={styles.label}>Dopo quanti giorni dal giorno precedente?</Text><TextInput value={String(day.daysAfter)} onChangeText={(value) => updateDayInterval(dayIndex, value)} keyboardType="numeric" style={styles.input} placeholder="Giorni" /></>}
       <Text style={styles.label}>Note giornata</Text><TextInput value={day.note} onChangeText={(value) => updateDay(dayIndex, 'note', value)} style={styles.input} placeholder="Obiettivo del giorno" />
       {day.esercizi.length > 1 && <Text style={styles.dragHint}>Trascina ≡ (o usa le frecce) per cambiare l'ordine degli esercizi</Text>}
       <DraggableList
@@ -230,7 +267,7 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
 <Pressable style={styles.addExerciseBtn} onPress={() => addExercise(dayIndex)}><Text style={styles.addExerciseText}>+ Aggiungi esercizio</Text></Pressable>
     </View>)}
     {!isEdit && giorni.length < 7 && <Pressable style={styles.addDay} onPress={addDay}><Text style={styles.addDayText}>+ Aggiungi giorno ({giorni.length}/7)</Text></Pressable>}
-    <View style={styles.actions}><Pressable style={styles.cancel} onPress={() => navigation.goBack()} disabled={saving}><Text>Annulla</Text></Pressable><Pressable style={styles.save} onPress={save} disabled={saving}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{isEdit ? 'Salva modifiche' : 'Salva scheda'}</Text>}</Pressable></View>
+    <View style={styles.actions}><Pressable style={styles.cancel} onPress={() => navigation.goBack()} disabled={saving}><Text>Annulla</Text></Pressable><Pressable style={styles.save} onPress={save} disabled={saving}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{templateMode ? 'Salva in libreria' : isEdit ? 'Salva modifiche' : 'Salva scheda'}</Text>}</Pressable></View>
   </ScrollView>;
 }
 
