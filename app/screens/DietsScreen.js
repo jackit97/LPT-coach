@@ -7,6 +7,7 @@ import { useAthlete } from '../context/AthleteContext';
 import AthletePicker from '../components/AthletePicker';
 import { colors, spacing, radius, typography } from '../theme';
 import { MACRO_COLORS } from '../utils/nutrition';
+import TypeIcon from '../components/TypeIcon';
 
 const fmtDate = (value) => (value ? new Date(`${String(value).slice(0, 10)}T12:00:00`).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 
@@ -74,7 +75,7 @@ export default function DietsScreen({ navigation }) {
             return (
               <Pressable style={({ pressed }) => [styles.card, pressed && { opacity: 0.8 }]} onPress={() => navigation.navigate('DietDetail', { dietId: item.dietaid })}>
                 <View style={styles.cardHeader}>
-                  <Text style={styles.cardIcon}>🥗</Text>
+                  <TypeIcon kind="dieta" size={18} color={colors.primary} />
                   <Text style={styles.cardTitle} numberOfLines={1}>{item.nome || 'Dieta'}</Text>
                   <Text style={[styles.status, { color: status.color, backgroundColor: status.bg }]}>{status.label}</Text>
                 </View>

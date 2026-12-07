@@ -9,6 +9,7 @@ import VideosScreen from './VideosScreen';
 import { colors, spacing, radius, typography, workoutTypeColors } from '../theme';
 import { formatHMS } from '../utils/dates';
 import { sportInfo } from '../utils/endurance';
+import TypeIcon from '../components/TypeIcon';
 
 const SECTIONS = [
   { key: 'allenamenti', label: 'Allenamenti', icon: 'barbell' },
@@ -37,8 +38,8 @@ const templateSport = (template) => {
 };
 const typeLabel = (template) => {
   const sport = sportInfo(templateSport(template));
-  if (template.tipo === 'endurance') return sport ? `${sport.icon} ${sport.label}` : 'Endurance';
-  return { forza: '🏋️ Forza', funzionale: '⚡ Funzionale', mobilita: 'Mobilità', test: 'Test' }[template.tipo] || template.tipo;
+  if (template.tipo === 'endurance') return sport ? sport.label : 'Endurance';
+  return { forza: 'Forza', funzionale: 'Funzionale', mobilita: 'Mobilità', test: 'Test' }[template.tipo] || template.tipo;
 };
 const typeColor = (template) => sportInfo(templateSport(template))?.color || workoutTypeColors[template.tipo] || colors.primary;
 
@@ -124,12 +125,15 @@ export default function LibraryScreen({ navigation, route }) {
     return (
       <View style={[styles.card, { borderLeftColor: typeColor(item) }]}>
         <Text style={typography.h3}>{item.nometemplate}</Text>
-        <Text style={styles.meta}>
+        <View style={styles.metaRow}>
+        <TypeIcon kind={templateSport(item) || item.tipo} size={13} color={typeColor(item)} />
+        <Text style={[styles.meta, { marginTop: 0, flexShrink: 1 }]}>
           {typeLabel(item)}
           {seconds ? ` · ${formatHMS(seconds)}` : ''}
           {item.esercizi?.length ? ` · ${item.esercizi.length} esercizi` : ''}
           {item.rpe_pianificato ? ` · RPE ${item.rpe_pianificato}` : ''}
         </Text>
+        </View>
         {!!item.notegenerali && <Text style={styles.notes} numberOfLines={2}>{item.notegenerali}</Text>}
         <View style={styles.actions}>
           <Pressable style={styles.assignBtn} onPress={() => setAssign({ mode: 'workout', item })}>
@@ -323,6 +327,7 @@ const styles = StyleSheet.create({
   chipTextActive: { color: '#fff' },
   card: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 4, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.sm },
   meta: { ...typography.caption, marginTop: 2 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
   notes: { ...typography.caption, marginTop: spacing.xs },
   actions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm },
   assignBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.primary, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 8, flex: 1, justifyContent: 'center' },

@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../api/client';
 import { colors, spacing, radius, statusColors } from '../theme';
 import { sportInfo } from '../utils/endurance';
+import TypeIcon from './TypeIcon';
 
 // Piani della libreria assegnati all'atleta (attivi, in arrivo e conclusi).
 // kind: 'forza' -> allenamenti non endurance (Pesistica) | 'endurance' -> solo endurance
@@ -100,7 +101,8 @@ export default function AssignedPlans({ utenteId, kind, isCoach, onOpenWorkout }
                 <Pressable key={workout.workout_id} style={styles.row} onPress={() => onOpenWorkout?.(workout.workout_id)}>
                   <Ionicons name={done ? 'checkmark-circle' : workout.stato === 'saltato' ? 'close-circle' : 'ellipse-outline'} size={18} color={statusColors[workout.stato] || colors.textMuted} />
                   <Text style={styles.rowDate}>{fmtLong(workout.data)}</Text>
-                  <Text style={[styles.rowTitle, done && { color: colors.textMuted }]} numberOfLines={1}>{sport ? `${sport.icon} ` : ''}{workout.titolo}</Text>
+                  {!!sport && <TypeIcon kind={sport.key} size={14} color={done ? colors.textMuted : sport.color} />}
+                  <Text style={[styles.rowTitle, done && { color: colors.textMuted }]} numberOfLines={1}>{workout.titolo}</Text>
                   <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
                 </Pressable>
               );

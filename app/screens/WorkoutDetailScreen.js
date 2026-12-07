@@ -54,6 +54,7 @@ import ActivityCharts, { ZoneBars, LapsTable, fmtClock } from '../components/Act
 import StrengthAnalysis from '../components/StrengthAnalysis';
 import ChatThread from '../components/ChatThread';
 import DateField from '../components/DateField';
+import TypeIcon from '../components/TypeIcon';
 
 const SENSAZIONI = ['ottimo', 'buono', 'normale', 'difficile', 'pessimo'];
 const TRIMP_METHODS = { fc: 'dalla frequenza cardiaca media', fc_campioni: 'dal tempo reale in ogni zona FC', rpe: 'da RPE percepito', pianificato: 'dal pianificato sulla durata reale', stima: 'stimato' };
@@ -403,7 +404,8 @@ export default function WorkoutDetailScreen({ route, navigation }) {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg }}>
       <View style={[styles.typeTag, { backgroundColor: typeColor + '1A', borderColor: typeColor }]}>
-        <Text style={[styles.typeTagText, { color: typeColor }]}>{sport ? `${sport.icon} ${sport.label.toUpperCase()}` : workout.tipo?.toUpperCase()}</Text>
+        <TypeIcon kind={sport?.key || workout.tipo} size={13} color={typeColor} />
+        <Text style={[styles.typeTagText, { color: typeColor }]}>{sport ? sport.label.toUpperCase() : workout.tipo?.toUpperCase()}</Text>
       </View>
 
       {editingTitle !== null ? (
@@ -825,7 +827,7 @@ const styles = StyleSheet.create({
   setsDone: { fontSize: 12, fontWeight: '700', color: colors.success, marginTop: 4 },
   screen: { flex: 1, backgroundColor: colors.bg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  typeTag: { alignSelf: 'flex-start', borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: spacing.md, paddingVertical: 4 },
+  typeTag: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: spacing.md, paddingVertical: 4 },
   typeTagText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
   title: { ...typography.h1, marginTop: spacing.sm },
   titleEdit: { marginTop: spacing.sm + 6, padding: 4 },

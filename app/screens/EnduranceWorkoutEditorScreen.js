@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import api from '../api/client';
 import DateField from '../components/DateField';
+import TypeIcon from '../components/TypeIcon';
 import OptionPicker from '../components/OptionPicker';
 import ValuePicker from '../components/ValuePicker';
 import { useAthlete } from '../context/AthleteContext';
@@ -577,7 +578,7 @@ export default function EnduranceWorkoutEditorScreen({ route, navigation }) {
           <View style={styles.titleRow}>
             {/* Sport badge */}
             <Pressable style={[styles.sportBadge, { backgroundColor: currentSport.color }]} onPress={() => setSportModal(true)}>
-              <Text style={styles.sportBadgeIcon}>{currentSport.icon}</Text>
+              <TypeIcon kind={currentSport.key} size={24} color="#fff" />
             </Pressable>
 
             {/* Title input */}
@@ -613,7 +614,7 @@ export default function EnduranceWorkoutEditorScreen({ route, navigation }) {
             {/* Riferimento zone per lo sport */}
             <View style={styles.badgeSelector}>
               <Text style={styles.badgeSelectorText}>
-                {currentSport.icon} {currentSport.key === 'ciclismo' ? 'Potenza' : 'Passo'} {currentSport.unit}{usingDefaultZones ? ' · zone standard' : ''}
+                {currentSport.key === 'ciclismo' ? 'Potenza' : 'Passo'} {currentSport.unit}{usingDefaultZones ? ' · zone standard' : ''}
               </Text>
             </View>
 
@@ -1053,7 +1054,7 @@ export default function EnduranceWorkoutEditorScreen({ route, navigation }) {
                   style={[styles.sportItemBtn, sport === s.key && { borderColor: s.color, backgroundColor: `${s.color}15` }]}
                   onPress={() => { setSport(s.key); setSportModal(false); }}
                 >
-                  <Text style={styles.sportItemIcon}>{s.icon}</Text>
+                  <TypeIcon kind={s.key} size={30} color={s.color} />
                   <Text style={styles.sportItemLabel}>{s.label}</Text>
                 </Pressable>
               ))}

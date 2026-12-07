@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import LogStrengthDayModal from '../components/LogStrengthDayModal';
 import { colors, spacing, radius, typography, workoutTypeColors } from '../theme';
 import { sportInfo, formatShortDuration } from '../utils/endurance';
+import TypeIcon from '../components/TypeIcon';
 
 const FEED_STYLE = {
   consiglio: { icon: 'bulb', color: '#F59E0B' },
@@ -33,10 +34,13 @@ function WorkoutCard({ workout, onPress, showDate }) {
       <View style={{ flex: 1 }}>
         {showDate && <Text style={styles.workoutDate}>{dayLabel(workout.data)}</Text>}
         <Text style={styles.workoutTitle} numberOfLines={2}>{workout.titolo}</Text>
-        <Text style={styles.workoutMeta}>
-          {sport ? `${sport.icon} ${sport.label}` : workout.tipo === 'forza' ? '🏋️ Forza' : workout.tipo}
-          {seconds ? ` · ${formatShortDuration(seconds)}` : ''}
-        </Text>
+        <View style={styles.workoutMetaRow}>
+          <TypeIcon kind={sport?.key || workout.tipo} size={14} color={color} />
+          <Text style={styles.workoutMeta}>
+            {sport ? sport.label : workout.tipo === 'forza' ? 'Forza' : workout.tipo}
+            {seconds ? ` · ${formatShortDuration(seconds)}` : ''}
+          </Text>
+        </View>
       </View>
       {done ? (
         <View style={styles.donePill}><Ionicons name="checkmark" size={14} color={colors.success} /><Text style={styles.doneText}>Fatto</Text></View>
@@ -153,7 +157,8 @@ const styles = StyleSheet.create({
   workout: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 5, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.sm },
   workoutDate: { fontSize: 11, fontWeight: '800', color: colors.primary, textTransform: 'capitalize' },
   workoutTitle: { fontSize: 16, fontWeight: '800', color: colors.text },
-  workoutMeta: { ...typography.caption, marginTop: 2 },
+  workoutMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
+  workoutMeta: { ...typography.caption },
   donePill: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#DCFCE7', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
   doneText: { color: colors.success, fontWeight: '800', fontSize: 12 },
   rest: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md },

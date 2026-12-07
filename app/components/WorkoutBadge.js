@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { workoutTypeColors, colors, radius } from '../theme';
 import { ZONE_COLORS, sportInfo, formatShortDuration } from '../utils/endurance';
+import TypeIcon from './TypeIcon';
 
 const TYPE_LABELS = {
   forza: 'Forza',
@@ -14,7 +15,6 @@ const TYPE_LABELS = {
   scadenza_dieta: 'Scadenza dieta',
 };
 
-const TYPE_ICONS = { endurance: '🏃', forza: '🏋', funzionale: '⚡', mobilita: '🧘', test: '⏱', dieta: '🍽', scadenza_dieta: '🍽', pagamento: '€', scheda: '📋', scadenza_scheda: '📋' };
 
 // Mini profilo dell'allenamento: segmenti colorati per zona, larghi in proporzione alla durata.
 function ZoneStrip({ profile }) {
@@ -63,7 +63,7 @@ export default function WorkoutBadge({ workout, onPress, compact }) {
       style={onPress ? ({ pressed }) => [...baseStyle, pressed && styles.pressed] : baseStyle}
     >
       <View style={styles.titleRow}>
-        <Text style={styles.icon}>{isStrava ? '⚡' : (sport?.icon || TYPE_ICONS[workout.tipo] || '•')}</Text>
+        <TypeIcon kind={isStrava ? 'strava' : (sport?.key || workout.tipo)} size={compact ? 11 : 12} color={color} />
         <Text numberOfLines={compact ? 2 : 3} style={[styles.label, { color }]}>
           {workout.titolo || TYPE_LABELS[workout.tipo] || 'Workout'}
         </Text>
@@ -99,7 +99,6 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.6 },
   skipped: { opacity: 0.5 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  icon: { fontSize: 11, lineHeight: 14 },
   label: { fontSize: 11, fontWeight: '700', flexShrink: 1, flexGrow: 1 },
   meta: { fontSize: 9, color: colors.textMuted, fontWeight: '600', marginTop: 1 },
   strip: { flexDirection: 'row', alignItems: 'flex-end', height: 13, marginTop: 2, gap: 1, overflow: 'hidden' },

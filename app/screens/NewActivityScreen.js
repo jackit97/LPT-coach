@@ -4,6 +4,7 @@ import { useAthlete } from '../context/AthleteContext';
 import { useAuth } from '../context/AuthContext';
 import { colors, spacing, radius, typography } from '../theme';
 import { fullName } from '../utils/names';
+import TypeIcon from '../components/TypeIcon';
 
 // Gli editor endurance/funzionale/forza sono nello stack del calendario: dopo il salvataggio si torna al calendario.
 // La scheda palestra multi-giorno resta nella tab Pesistica.
@@ -95,7 +96,7 @@ export default function NewActivityScreen({ route, navigation }) {
               onPress={() => handleSport(s)}
             >
               <View style={[styles.sportIconCircle, { backgroundColor: `${s.color}15` }]}>
-                <Text style={styles.sportIcon}>{s.icon}</Text>
+                <TypeIcon kind={s.key} size={28} color={s.color} />
               </View>
               <Text style={styles.sportLabel}>{s.label}</Text>
             </Pressable>
@@ -122,7 +123,7 @@ export default function NewActivityScreen({ route, navigation }) {
               style={({ pressed }) => [styles.otherCard, pressed && styles.btnPressed]}
               onPress={() => handleOther(o)}
             >
-              <Text style={styles.otherIcon}>{o.icon}</Text>
+              <TypeIcon kind={o.key} size={24} color={colors.primary} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.otherTitle}>{o.label}</Text>
                 <Text style={styles.otherDesc}>{o.desc}</Text>
