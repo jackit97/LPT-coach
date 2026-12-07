@@ -176,6 +176,35 @@ export async function syncUserWorkouts(sql, env, utenteId, { workoutId = null, b
   return { ...result, dal: from, al: to };
 }
 
+/**
+ * Dopo lo spostamento di un allenamento: lo porta al nuovo giorno sul calendario Garmin
+ * (se e' entro la settimana) oppure lo toglie dal giorno vecchio. Non blocca mai lo spostamento:
+ * restituisce un messaggio breve da mostrare all'atleta, o null se l'atleta non usa Garmin.
+ */
+export async function rescheduleOnGarmin(sql, env, utenteId, workoutId) {
+  if (!env.GARMIN_CLIENT_ID) return null;
+  const connection = (await sql`SELECT * FROM garmin_connections WHERE utenteid = ${utenteId}`)[0];
+  if (!connection) return null;
+  const workout = (await sql`SELECT data FROM calendar_workouts WHERE workout_id = ${workoutId}`)[0];
+  const row = (await sql`SELECT * FROM garmin_workout_sync WHERE workout_id = ${workoutId}`)[0];
+  const day = dayString(workout?.data);
+  try {
+    if (workout && day >= romeDay(0) && day <= romeDay(SYNC_DAYS)) {
+      const result = await syncUserWorkouts(sql, env, utenteId, { workoutId, budget: 6 });
+      if (result.errori?.length) return `Garmin: ${result.errori[0]}`;
+      return 'Calendario Garmin aggiornato: lo trovi sull\'orologio dopo la sincronizzazione.';
+    }
+    if (!row) return null;
+    const token = await accessTokenFor(sql, env, connection);
+    const del = await deleteRemote(token, row, { left: 4 });
+    if (!del.ok) return garminFailure(del, 'Garmin');
+    await sql`DELETE FROM garmin_workout_sync WHERE workout_id = ${workoutId}`;
+    return `Tolto dal calendario Garmin del giorno vecchio: arriverà sull'orologio ${SYNC_DAYS} giorni prima della nuova data.`;
+  } catch (error) {
+    return `Garmin non aggiornato: ${error?.message || 'errore'}`;
+  }
+}
+
 export function syncMessage(result) {
   const parts = [];
   if (result.inviati) parts.push(`${result.inviati} inviati`);

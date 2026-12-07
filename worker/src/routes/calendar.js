@@ -7,6 +7,7 @@ import { notify, coachOf, userName, notifyNewWorkout } from '../lib/notify.js';
 import { isoDay, zoneSecondsFromSamples, todayIso, addDaysIso } from '../lib/trainingLoad.js';
 import { executionsFor, reportFor } from './reports.js';
 import { buildStrengthAnalysis, nameKey } from '../lib/strengthAnalysis.js';
+import { rescheduleOnGarmin } from '../lib/garminSync.js';
 
 // Superserie: lettera del gruppo (A, B, ...) condivisa dagli esercizi da eseguire di seguito
 // serie di riscaldamento in piu' (per Garmin): vero solo se impostato esplicitamente
@@ -1062,7 +1063,67 @@ app.put('/:id', roleCheck('personal_trainer'), async (c) => {
   if (data && updated[0].endurance_session_id) {
     await sql`UPDATE endurance_sessions SET "date" = ${data}, updated_at = NOW() WHERE session_id = ${updated[0].endurance_session_id}`;
   }
+  // cambiata la data: anche il calendario Garmin dell'atleta segue lo spostamento
+  if (data && isoDay(data) !== isoDay(owned.workout.data)) {
+    const garmin = await rescheduleOnGarmin(sql, c.env, updated[0].utenteid, id).catch(() => null);
+    return c.json({ ...updated[0], garmin });
+  }
   return c.json(updated[0]);
+});
+
+// PUT /calendar/:id/sposta { data } — sposta un allenamento non ancora svolto a un altro giorno.
+// Lo puo' fare anche l'atleta (es. allenamento saltato da recuperare): torna "pianificato",
+// il coach riceve una notifica e il calendario Garmin segue lo spostamento.
+app.put('/:id{[0-9]+}/sposta', async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const body = await c.req.json().catch(() => ({}));
+  const day = String(body.data || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return c.json({ message: 'Scegli il nuovo giorno' }, 400);
+  const workout = (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${id}`)[0];
+  if (!workout) return c.json({ message: 'Workout non trovato' }, 404);
+  const isAthlete = user.ruolo === 'cliente';
+  if (isAthlete) {
+    if (workout.utenteid !== user.userId) return c.json({ message: 'Accesso negato' }, 403);
+  } else {
+    const owned = await loadOwnedWorkout(sql, user, id);
+    if (owned.error) return c.json({ message: owned.error }, owned.status);
+  }
+  if (workout.stato === 'completato' || workout.external_provider) return c.json({ message: 'Un allenamento già svolto non si può spostare' }, 400);
+  if (['riposo', 'dieta', 'scadenza_dieta', 'scheda', 'scadenza_scheda', 'pagamento'].includes(workout.tipo)) return c.json({ message: 'Questo elemento non si può spostare' }, 400);
+  const oldDay = isoDay(workout.data);
+  if (day === oldDay) return c.json({ ...workout, garmin: null });
+  // l'atleta lo recupera nei giorni vicini: da una settimana fa a due mesi avanti
+  if (isAthlete && (day < addDaysIso(todayIso(), -7) || day > addDaysIso(todayIso(), 60))) {
+    return c.json({ message: 'Puoi spostarlo al massimo da una settimana fa a due mesi avanti' }, 400);
+  }
+
+  const updated = await sql`
+    UPDATE calendar_workouts SET data = ${day}, stato = CASE WHEN stato = 'saltato' THEN 'pianificato' ELSE stato END, updated_at = NOW()
+    WHERE workout_id = ${id}
+    RETURNING *
+  `;
+  if (workout.endurance_session_id) {
+    await sql`UPDATE endurance_sessions SET "date" = ${day}, updated_at = NOW() WHERE session_id = ${workout.endurance_session_id}`;
+  }
+  // il "saltato" non vale piu': resta da fare nel nuovo giorno
+  if (workout.stato === 'saltato') await sql`DELETE FROM workout_feedback WHERE workout_id = ${id} AND completato = 0`;
+
+  const garmin = await rescheduleOnGarmin(sql, c.env, workout.utenteid, id).catch(() => null);
+
+  if (isAthlete) {
+    const fmt = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+    const coachId = workout.coach_userid || await coachOf(sql, user.userId);
+    await notify(sql, coachId, {
+      tipo: 'spostamento',
+      mittenteId: user.userId,
+      titolo: `${await userName(sql, user.userId)} ha spostato "${workout.titolo}"`,
+      messaggio: `Da ${fmt(oldDay)} a ${fmt(day)}${body.motivo ? ` · "${String(body.motivo).slice(0, 140)}"` : ''}`,
+      link: { screen: 'WorkoutDetail', params: { workoutId: id, athleteId: user.userId } },
+    });
+  }
+  return c.json({ ...updated[0], garmin });
 });
 
 // DELETE /calendar/:id

@@ -53,6 +53,7 @@ import LoadChart from '../components/LoadChart';
 import ActivityCharts, { ZoneBars, LapsTable, fmtClock } from '../components/ActivityCharts';
 import StrengthAnalysis from '../components/StrengthAnalysis';
 import ChatThread from '../components/ChatThread';
+import DateField from '../components/DateField';
 
 const SENSAZIONI = ['ottimo', 'buono', 'normale', 'difficile', 'pessimo'];
 const TRIMP_METHODS = { fc: 'dalla frequenza cardiaca media', fc_campioni: 'dal tempo reale in ogni zona FC', rpe: 'da RPE percepito', pianificato: 'dal pianificato sulla durata reale', stima: 'stimato' };
@@ -227,6 +228,26 @@ export default function WorkoutDetailScreen({ route, navigation }) {
     }
   };
 
+  // Spostamento a un altro giorno (anche dall'atleta, es. allenamento saltato da recuperare)
+  const [moveDate, setMoveDate] = useState(null);
+  const [moving, setMoving] = useState(false);
+  const moveWorkout = async () => {
+    if (!moveDate) return;
+    setMoving(true);
+    try {
+      const { data } = await api.put(`/calendar/${workoutId}/sposta`, { data: moveDate });
+      const day = new Date(`${moveDate}T12:00:00`).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+      setMoveDate(null);
+      await load();
+      if (garmin?.connected) api.get('/garmin/status', isCoach ? { params: { utenteId: athleteOfWorkout } } : undefined).then(({ data: status }) => setGarmin(status)).catch(() => {});
+      Alert.alert('Allenamento spostato', [`Ora è in programma ${day}.`, !isCoach ? 'Il coach riceve una notifica.' : null, data?.garmin].filter(Boolean).join('\n\n'));
+    } catch (e) {
+      Alert.alert('Errore', e?.response?.data?.message || 'Impossibile spostare l\'allenamento');
+    } finally {
+      setMoving(false);
+    }
+  };
+
   const submitFeedback = async (completato) => {
     setSaving(true);
     try {
@@ -375,6 +396,9 @@ export default function WorkoutDetailScreen({ route, navigation }) {
   const onGarmin = (garmin?.synced || []).some((row) => row.workout_id === workout.workout_id && !row.error);
   const garminWindow = onGarmin || (workoutDay >= isoLocal(new Date()) && workoutDay <= isoLocal(new Date(Date.now() + (garmin?.giorni || 7) * 86400000)));
   const canSendGarmin = Boolean(garmin?.connected) && !workout.external_provider && workout.stato !== 'completato' && workout.tipo !== 'riposo';
+  const canMove = !workout.external_provider && workout.stato !== 'completato'
+    && !['riposo', 'dieta', 'scadenza_dieta', 'scheda', 'scadenza_scheda', 'pagamento'].includes(workout.tipo);
+  const skipped = workout.stato === 'saltato';
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg }}>
@@ -531,6 +555,35 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         <View style={styles.section}>
           <Text style={typography.h3}>Descrizione</Text>
           <Text style={styles.paragraph}>{workout.descrizione}</Text>
+        </View>
+      )}
+
+      {canMove && (
+        <View style={[styles.moveBox, skipped && styles.moveBoxSkipped]}>
+          {moveDate === null ? (
+            <>
+              <Text style={styles.moveText}>
+                {skipped
+                  ? 'Segnato come saltato: puoi recuperarlo spostandolo a un altro giorno.'
+                  : 'Non riesci a farlo in questo giorno? Spostalo: anche il calendario Garmin si aggiorna.'}
+              </Text>
+              <Pressable style={styles.moveButton} onPress={() => setMoveDate(isoLocal(new Date()) > workoutDay ? isoLocal(new Date()) : workoutDay)}>
+                <Ionicons name="calendar-outline" size={16} color={colors.primary} />
+                <Text style={styles.moveButtonText}>{skipped ? 'Recupera in un altro giorno' : 'Sposta a un altro giorno'}</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Text style={styles.moveLabel}>Nuovo giorno</Text>
+              <DateField value={moveDate} onChange={setMoveDate} />
+              <View style={styles.moveActions}>
+                <Pressable style={styles.moveCancel} onPress={() => setMoveDate(null)} disabled={moving}><Text style={styles.moveCancelText}>Annulla</Text></Pressable>
+                <Pressable style={[styles.moveConfirm, (moving || moveDate === workoutDay) && { opacity: 0.5 }]} onPress={moveWorkout} disabled={moving || moveDate === workoutDay}>
+                  {moving ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.moveConfirmText}>Sposta</Text>}
+                </Pressable>
+              </View>
+            </>
+          )}
         </View>
       )}
 
@@ -758,6 +811,17 @@ export default function WorkoutDetailScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  moveBox: { marginTop: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  moveBoxSkipped: { borderColor: '#F59E0B', backgroundColor: '#FFFBEB' },
+  moveText: { fontSize: 13, color: colors.textMuted, marginBottom: spacing.sm, lineHeight: 18 },
+  moveButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.sm, backgroundColor: colors.surface },
+  moveButtonText: { color: colors.primary, fontWeight: '700', fontSize: 14 },
+  moveLabel: { ...typography.caption, marginBottom: spacing.xs },
+  moveActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  moveCancel: { flex: 1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingVertical: spacing.sm },
+  moveCancelText: { color: colors.textMuted, fontWeight: '700' },
+  moveConfirm: { flex: 2, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.sm },
+  moveConfirmText: { color: '#fff', fontWeight: '700' },
   setsDone: { fontSize: 12, fontWeight: '700', color: colors.success, marginTop: 4 },
   screen: { flex: 1, backgroundColor: colors.bg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
