@@ -29,7 +29,18 @@ export default function BodyAssessmentEditorScreen({ navigation, route }) {
   const base = source || previous || {};
   const [data, setData] = useState(source?.data || today());
   const [sesso, setSesso] = useState(source?.sesso || profilo?.sesso || previous?.sesso || 'M');
-  const [eta, setEta] = useState(text(source?.eta ?? profilo?.eta ?? previous?.eta));
+  // anno di nascita: dalla data di nascita del profilo, altrimenti ricavato dall'eta' di una valutazione
+  const [anno, setAnno] = useState(() => {
+    if (profilo?.datanascita) return String(profilo.datanascita).slice(0, 4);
+    const known = source?.eta ? source : previous?.eta ? previous : null;
+    return known ? String(Number(String(known.data || today()).slice(0, 4)) - Number(known.eta)) : '';
+  });
+  // eta' calcolata alla data della valutazione
+  const eta = useMemo(() => {
+    const year = Number(anno);
+    const age = Number(String(data || today()).slice(0, 4)) - year;
+    return anno.length === 4 && age > 0 && age < 120 ? String(age) : '';
+  }, [anno, data]);
   const [peso, setPeso] = useState(text(source?.peso_kg ?? profilo?.peso_kg));
   const [altezza, setAltezza] = useState(text(source?.altezza_cm ?? previous?.altezza_cm ?? profilo?.altezza_cm));
   const [protocollo, setProtocollo] = useState(base.protocollo || 'jp7');
@@ -81,7 +92,7 @@ export default function BodyAssessmentEditorScreen({ navigation, route }) {
         {[['M', 'Uomo'], ['F', 'Donna']].map(([key, label]) => <Pressable key={key} onPress={() => setSesso(key)} style={[styles.chip, sesso === key && styles.chipActive]}><Text style={[styles.chipText, sesso === key && styles.chipTextActive]}>{label}</Text></Pressable>)}
       </View>
       <View style={styles.grid}>
-        <NumberField label="Età" value={eta} onChange={setEta} unit="anni" />
+        <NumberField label="Anno di nascita" value={anno} onChange={(next) => setAnno(next.replace(/\D/g, '').slice(0, 4))} hint={eta ? `Età: ${eta} anni` : (anno.length === 4 ? 'Anno non valido' : null)} />
         <NumberField label="Peso" value={peso} onChange={setPeso} unit="kg" />
         <NumberField label="Altezza" value={altezza} onChange={setAltezza} unit="cm" />
         <NumberField label="Obiettivo % grasso" value={obiettivo} onChange={setObiettivo} unit="%" />
