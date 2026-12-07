@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator, Alert, Modal } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator, Alert, Modal, Switch } from 'react-native';
 import api from '../api/client';
 import DateField from '../components/DateField';
 import MacroSummary, { MacroSplitBar } from '../components/MacroSummary';
@@ -28,6 +28,8 @@ export default function DietEditorScreen({ route, navigation }) {
   const [datainizio, setDatainizio] = useState(startIso);
   const [datafine, setDatafine] = useState(sixMonthsFrom(startIso));
   const [notegenerali, setNotegenerali] = useState(route.params?.coachNote || '');
+  // l'atleta vede le calorie? (il coach le vede sempre)
+  const [mostraCalorie, setMostraCalorie] = useState(true);
   const [pasti, setPasti] = useState([]);
   const [activeDay, setActiveDay] = useState(WEEK_DAYS[0]);
 
@@ -61,6 +63,7 @@ export default function DietEditorScreen({ route, navigation }) {
         if (data.datainizio) setDatainizio(String(data.datainizio).slice(0, 10));
         if (data.datafine) setDatafine(String(data.datafine).slice(0, 10));
         setNotegenerali(data.notegenerali || '');
+        setMostraCalorie(data.mostra_calorie !== false);
         if (data.fabbisogno_json) {
           try { setNeeds((current) => ({ ...current, ...JSON.parse(data.fabbisogno_json) })); } catch { /* ignore */ }
         }
@@ -154,6 +157,7 @@ export default function DietEditorScreen({ route, navigation }) {
         datafine: datafine || null,
         macrototali,
         notegenerali,
+        mostra_calorie: mostraCalorie,
         fabbisogno: { ...needs, target: target || null },
       };
       const meals = pasti.map((meal) => {
@@ -275,6 +279,13 @@ export default function DietEditorScreen({ route, navigation }) {
           </View>
           <Text style={styles.label}>Note generali</Text>
           <TextInput value={notegenerali} onChangeText={setNotegenerali} style={[styles.input, styles.area]} multiline placeholder="Note generali" />
+          <View style={styles.kcalSwitchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.kcalSwitchTitle}>Mostra le calorie all'atleta</Text>
+              <Text style={styles.kcalSwitchHint}>{mostraCalorie ? 'L\'atleta vede kcal di giornate, pasti e alimenti.' : 'L\'atleta vede alimenti, grammi e macro, senza calorie. Tu le vedi sempre.'}</Text>
+            </View>
+            <Switch value={mostraCalorie} onValueChange={setMostraCalorie} trackColor={{ true: colors.primary }} />
+          </View>
         </View>
 
         {/* Calcolatore fabbisogno */}
@@ -422,6 +433,9 @@ export default function DietEditorScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  kcalSwitchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border },
+  kcalSwitchTitle: { fontSize: 14, fontWeight: '700', color: colors.text },
+  kcalSwitchHint: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
   screen: { flex: 1, backgroundColor: colors.bg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },

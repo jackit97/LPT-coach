@@ -15,7 +15,9 @@ const fmtDate = (value) => (value ? new Date(`${String(value).slice(0, 10)}T12:0
 function parseMacros(text) {
   const read = (key) => { const match = String(text || '').match(new RegExp(`\\b${key}\\s*:?\\s*(\\d+)`, 'i')); return match ? Number(match[1]) : null; };
   const kcal = read('kcal');
-  return kcal ? { kcal, p: read('P'), c: read('C'), f: read('F') } : null;
+  const p = read('P');
+  // senza kcal (calorie nascoste all'atleta) restano i macro
+  return kcal || p !== null ? { kcal, p, c: read('C'), f: read('F') } : null;
 }
 
 function dietStatus(item) {
@@ -85,7 +87,7 @@ export default function DietsScreen({ navigation }) {
                 )}
                 {macros ? (
                   <View style={styles.macroRow}>
-                    <Text style={styles.kcal}>{macros.kcal} kcal/giorno</Text>
+                    {(isCoach || item.mostra_calorie !== false) && !!macros.kcal && <Text style={styles.kcal}>{macros.kcal} kcal/giorno</Text>}
                     {macros.p !== null && <Text style={[styles.macro, { color: MACRO_COLORS.proteins }]}>P {macros.p} g</Text>}
                     {macros.c !== null && <Text style={[styles.macro, { color: MACRO_COLORS.carbs }]}>C {macros.c} g</Text>}
                     {macros.f !== null && <Text style={[styles.macro, { color: MACRO_COLORS.fat }]}>G {macros.f} g</Text>}

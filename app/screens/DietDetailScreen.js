@@ -47,26 +47,31 @@ export default function DietDetailScreen({ route, navigation }) {
     day, meals.filter((meal) => meal.giorno_settimana === day).reduce((total, meal) => addMacros(total, mealMacros(meal)), EMPTY_MACROS),
   ])), [meals]);
   const hasStructured = meals.some((meal) => meal.alimenti.length);
+  // calorie nascoste dal coach: l'atleta non le vede (il coach si', con un avviso)
+  const kcalHidden = diet?.mostra_calorie === false;
+  const showKcal = isCoach || !kcalHidden;
   const plannedDays = WEEK_DAYS.filter((day) => meals.some((meal) => meal.giorno_settimana === day));
 
   const downloadPdf = () => {
     if (typeof window === 'undefined' || !window.open) return Alert.alert('PDF', 'L\'esportazione PDF è disponibile dalla versione web.');
+    // il PDF si consegna all'atleta: rispetta la scelta sulle calorie anche se lo scarica il coach
+    const pdfKcal = !kcalHidden;
     const sections = plannedDays.map((day) => {
       const rows = meals.filter((meal) => meal.giorno_settimana === day)
         .sort((a, b) => MEAL_TYPES.indexOf(a.tipopasto) - MEAL_TYPES.indexOf(b.tipopasto))
         .map((meal) => {
           const foods = meal.alimenti.length
-            ? `<ul>${meal.alimenti.map((item) => `<li>${escapeHtml(item.food.product_name)} — <b>${toNumber(item.grams)} g</b> <small>(${Math.round(foodMacros(item).kcal)} kcal)</small></li>`).join('')}</ul>`
+            ? `<ul>${meal.alimenti.map((item) => `<li>${escapeHtml(item.food.product_name)} — <b>${toNumber(item.grams)} g</b>${pdfKcal ? ` <small>(${Math.round(foodMacros(item).kcal)} kcal)</small>` : ''}</li>`).join('')}</ul>`
             : '';
           const totals = mealMacros(meal);
-          return `<tr><th>${escapeHtml(meal.tipopasto)}${meal.alimenti.length ? `<br><small>${Math.round(totals.kcal)} kcal</small>` : ''}</th><td>${foods}${meal.manuale ? `<p>${escapeHtml(meal.manuale).replace(/\n/g, '<br>')}</p>` : ''}</td></tr>`;
+          return `<tr><th>${escapeHtml(meal.tipopasto)}${meal.alimenti.length && pdfKcal ? `<br><small>${Math.round(totals.kcal)} kcal</small>` : ''}</th><td>${foods}${meal.manuale ? `<p>${escapeHtml(meal.manuale).replace(/\n/g, '<br>')}</p>` : ''}</td></tr>`;
         }).join('');
       const t = dayTotals[day];
-      return `<h2>${day}${hasStructured ? ` <small>${Math.round(t.kcal)} kcal · P ${Math.round(t.proteins)} g · C ${Math.round(t.carbs)} g · G ${Math.round(t.fat)} g</small>` : ''}</h2><table><tbody>${rows}</tbody></table>`;
+      return `<h2>${day}${hasStructured ? ` <small>${pdfKcal ? `${Math.round(t.kcal)} kcal · ` : ''}P ${Math.round(t.proteins)} g · C ${Math.round(t.carbs)} g · G ${Math.round(t.fat)} g</small>` : ''}</h2><table><tbody>${rows}</tbody></table>`;
     }).join('');
     const popup = window.open('', '_blank');
     if (!popup) return Alert.alert('PDF', 'Consenti le finestre popup per creare il PDF.');
-    popup.document.write(`<html><head><title>${escapeHtml(diet.nome || 'Dieta')}</title><style>body{font-family:Arial;padding:24px;color:#18212b}h1{margin:0 0 4px;color:#0B3D91}h2{font-size:16px;margin:22px 0 6px;color:#0B3D91}h2 small{font-weight:normal;color:#64748b;font-size:12px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left;vertical-align:top}th{background:#eef1f6;width:130px}ul{margin:0;padding-left:18px}p{margin:6px 0 0;color:#475467}small{color:#64748b}.note{margin-top:8px;color:#475467}</style></head><body><h1>${escapeHtml(diet.nome || 'Dieta')}</h1><small>${fmtDate(diet.datainizio)} – ${fmtDate(diet.datafine)}${target ? ` · Obiettivo ${target.kcal} kcal/giorno` : ''}</small>${diet.notegenerali ? `<div class="note">${escapeHtml(diet.notegenerali).replace(/\n/g, '<br>')}</div>` : ''}${sections}</body></html>`);
+    popup.document.write(`<html><head><title>${escapeHtml(diet.nome || 'Dieta')}</title><style>body{font-family:Arial;padding:24px;color:#18212b}h1{margin:0 0 4px;color:#0B3D91}h2{font-size:16px;margin:22px 0 6px;color:#0B3D91}h2 small{font-weight:normal;color:#64748b;font-size:12px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left;vertical-align:top}th{background:#eef1f6;width:130px}ul{margin:0;padding-left:18px}p{margin:6px 0 0;color:#475467}small{color:#64748b}.note{margin-top:8px;color:#475467}</style></head><body><h1>${escapeHtml(diet.nome || 'Dieta')}</h1><small>${fmtDate(diet.datainizio)} – ${fmtDate(diet.datafine)}${target?.kcal && pdfKcal ? ` · Obiettivo ${target.kcal} kcal/giorno` : ''}</small>${diet.notegenerali ? `<div class="note">${escapeHtml(diet.notegenerali).replace(/\n/g, '<br>')}</div>` : ''}${sections}</body></html>`);
     popup.document.close(); popup.focus(); popup.print();
   };
 
@@ -90,7 +95,8 @@ export default function DietDetailScreen({ route, navigation }) {
           <Text style={styles.title}>{diet.nome || 'Dieta'}</Text>
           <Text style={[styles.status, expired ? styles.statusExpired : styles.statusActive]}>{expired ? 'Scaduta' : 'Attiva'}</Text>
         </View>
-        <Text style={typography.caption}>{fmtDate(diet.datainizio)} → {fmtDate(diet.datafine)}{target ? ` · Obiettivo ${target.kcal} kcal/giorno` : ''}</Text>
+        <Text style={typography.caption}>{fmtDate(diet.datainizio)} → {fmtDate(diet.datafine)}{target?.kcal && showKcal ? ` · Obiettivo ${target.kcal} kcal/giorno` : ''}</Text>
+        {isCoach && kcalHidden && <Text style={styles.kcalHiddenNote}>Calorie nascoste all'atleta: vede alimenti, grammi e macro.</Text>}
         {!!diet.notegenerali && <Text style={styles.paragraph}>{diet.notegenerali}</Text>}
         <View style={styles.actionsRow}>
           <Pressable style={styles.outlineBtn} onPress={downloadPdf}><Text style={styles.outlineBtnText}>⇩ Scarica PDF</Text></Pressable>
@@ -105,14 +111,14 @@ export default function DietDetailScreen({ route, navigation }) {
           {WEEK_DAYS.map((day) => (
             <Pressable key={day} style={[styles.dayTab, activeDay === day && styles.dayTabActive]} onPress={() => setActiveDay(day)}>
               <Text style={[styles.dayTabName, activeDay === day && styles.dayTabNameActive]}>{dayShort(day)}</Text>
-              {hasStructured && <Text style={[styles.dayTabKcal, activeDay === day && styles.dayTabNameActive]}>{Math.round(dayTotals[day].kcal) || '—'}</Text>}
+              {hasStructured && showKcal && <Text style={[styles.dayTabKcal, activeDay === day && styles.dayTabNameActive]}>{Math.round(dayTotals[day].kcal) || '—'}</Text>}
             </Pressable>
           ))}
         </View>
 
         {hasStructured && (
           <>
-            <MacroSummary macros={dayTotals[activeDay]} target={target} />
+            <MacroSummary macros={dayTotals[activeDay]} target={target} hideKcal={!showKcal} />
             <View style={{ marginTop: spacing.sm }}><MacroSplitBar macros={dayTotals[activeDay]} /></View>
           </>
         )}
@@ -124,13 +130,13 @@ export default function DietDetailScreen({ route, navigation }) {
               <View style={styles.mealHeader}>
                 <Text style={styles.mealIcon}>{MEAL_ICONS[meal.tipopasto] || '🍽'}</Text>
                 <Text style={styles.mealTitle}>{meal.tipopasto}</Text>
-                {meal.alimenti.length > 0 && <Text style={styles.mealKcal}>{Math.round(totals.kcal)} kcal</Text>}
+                {meal.alimenti.length > 0 && showKcal && <Text style={styles.mealKcal}>{Math.round(totals.kcal)} kcal</Text>}
               </View>
               {meal.alimenti.map((item, index) => (
                 <View key={index} style={styles.foodRow}>
                   <Text style={styles.foodName} numberOfLines={2}>{item.food.product_name}</Text>
                   <Text style={styles.foodGrams}>{toNumber(item.grams)} g</Text>
-                  <Text style={styles.foodKcal}>{Math.round(foodMacros(item).kcal)} kcal</Text>
+                  {showKcal && <Text style={styles.foodKcal}>{Math.round(foodMacros(item).kcal)} kcal</Text>}
                 </View>
               ))}
               {!!meal.manuale && <Text style={styles.mealNote}>{meal.manuale}</Text>}
@@ -145,6 +151,7 @@ export default function DietDetailScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  kcalHiddenNote: { fontSize: 12, color: '#B45309', marginTop: 4, fontWeight: '600' },
   screen: { flex: 1, backgroundColor: colors.bg },
   content: { padding: spacing.md, paddingBottom: 60, maxWidth: 1000, width: '100%', alignSelf: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },

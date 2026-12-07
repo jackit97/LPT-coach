@@ -103,6 +103,24 @@ async function loadOwnedDiet(sql, user, id) {
   return { diet: rows[0] };
 }
 
+// Calorie nascoste all'atleta: tolte dall'obiettivo e dai totali (per il coach restano sempre)
+const hideKcal = (user, diet) => user.ruolo === 'cliente' && diet?.mostra_calorie === false;
+function withoutKcal(diet) {
+  let fabbisogno = diet.fabbisogno_json;
+  try {
+    const parsed = JSON.parse(fabbisogno || 'null');
+    if (parsed) {
+      const { kcal, ...target } = parsed.target || {};
+      fabbisogno = JSON.stringify({ target: parsed.target ? target : null });
+    }
+  } catch { /* lascia com'e' */ }
+  return {
+    ...diet,
+    macrototali: diet.macrototali ? String(diet.macrototali).replace(/\bkcal\s*:?\s*\d+\s*/i, '').trim() || null : diet.macrototali,
+    fabbisogno_json: fabbisogno,
+  };
+}
+
 const mealJson = (pasto) => {
   if (!pasto?.alimenti_json) return null;
   return typeof pasto.alimenti_json === 'string' ? pasto.alimenti_json : JSON.stringify(pasto.alimenti_json);
@@ -132,7 +150,7 @@ app.get('/', async (c) => {
   const rows = await sql`
     SELECT * FROM diete WHERE utenteid = ${utenteId} ORDER BY datainizio DESC NULLS LAST, dietaid DESC
   `;
-  return c.json(rows);
+  return c.json(rows.map((row) => (hideKcal(user, row) ? withoutKcal(row) : row)));
 });
 
 // GET /diets/:id - diet + meals
@@ -149,20 +167,20 @@ app.get('/:id', async (c) => {
   if (!ok) return c.json({ message: 'Accesso negato' }, 403);
 
   const pasti = await sql`SELECT * FROM pastidieta WHERE dietaid = ${id} ORDER BY pastoid ASC`;
-  return c.json({ ...diet, pasti });
+  return c.json({ ...(hideKcal(user, diet) ? withoutKcal(diet) : diet), pasti });
 });
 
 // POST /diets - coach creates a diet for an athlete
 app.post('/', roleCheck('personal_trainer'), async (c) => {
   const sql = db(c.env);
-  const { utenteId, nome, datainizio, datafine, macrototali, notegenerali, pasti, fabbisogno } = await c.req.json();
+  const { utenteId, nome, datainizio, datafine, macrototali, notegenerali, pasti, fabbisogno, mostra_calorie: mostraCalorie } = await c.req.json();
   if (!utenteId || !nome) return c.json({ message: 'utenteId e nome sono richiesti' }, 400);
   if (!await assertAccessToAthlete(sql, c.get('user'), Number(utenteId))) return c.json({ message: 'Accesso negato' }, 403);
 
   const inserted = await sql`
-    INSERT INTO diete (utenteid, nome, datainizio, datafine, attiva, notegenerali, macrototali, fabbisogno_json)
+    INSERT INTO diete (utenteid, nome, datainizio, datafine, attiva, notegenerali, macrototali, fabbisogno_json, mostra_calorie)
     VALUES (${utenteId}, ${nome}, ${datainizio || null}, ${datafine || null}, 1, ${notegenerali || null}, ${macrototali || null},
-            ${fabbisogno ? JSON.stringify(fabbisogno) : null})
+            ${fabbisogno ? JSON.stringify(fabbisogno) : null}, ${mostraCalorie !== false})
     RETURNING *
   `;
   const diet = inserted[0];
@@ -183,7 +201,7 @@ app.put('/:id', roleCheck('personal_trainer'), async (c) => {
   const id = Number(c.req.param('id'));
   const owned = await loadOwnedDiet(sql, c.get('user'), id);
   if (owned.error) return c.json({ message: owned.error }, owned.status);
-  const { nome, datainizio, datafine, macrototali, notegenerali, attiva, fabbisogno } = await c.req.json();
+  const { nome, datainizio, datafine, macrototali, notegenerali, attiva, fabbisogno, mostra_calorie: mostraCalorie } = await c.req.json();
 
   const updated = await sql`
     UPDATE diete SET
@@ -193,7 +211,8 @@ app.put('/:id', roleCheck('personal_trainer'), async (c) => {
       macrototali = COALESCE(${macrototali ?? null}, macrototali),
       notegenerali = COALESCE(${notegenerali ?? null}, notegenerali),
       attiva = COALESCE(${typeof attiva === 'undefined' ? null : attiva ? 1 : 0}, attiva),
-      fabbisogno_json = COALESCE(${fabbisogno ? JSON.stringify(fabbisogno) : null}, fabbisogno_json)
+      fabbisogno_json = COALESCE(${fabbisogno ? JSON.stringify(fabbisogno) : null}, fabbisogno_json),
+      mostra_calorie = COALESCE(${typeof mostraCalorie === 'boolean' ? mostraCalorie : null}, mostra_calorie)
     WHERE dietaid = ${id}
     RETURNING *
   `;

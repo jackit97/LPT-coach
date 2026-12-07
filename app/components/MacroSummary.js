@@ -11,10 +11,10 @@ const ROWS = [
 ];
 
 // Totali del giorno (o del pasto) rispetto al target, con barra di avanzamento per ogni macro.
-export default function MacroSummary({ macros, target, compact }) {
+export default function MacroSummary({ macros, target, compact, hideKcal = false }) {
   return (
     <View style={[styles.grid, compact && styles.gridCompact]}>
-      {ROWS.map((row) => {
+      {ROWS.filter((row) => !hideKcal || row.key !== 'kcal').map((row) => {
         const value = Math.round(macros?.[row.key] || 0);
         const goal = target?.[row.key] ? Math.round(target[row.key]) : null;
         const pct = goal ? value / goal : null;
