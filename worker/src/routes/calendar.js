@@ -8,6 +8,7 @@ import { isoDay, zoneSecondsFromSamples, todayIso, addDaysIso } from '../lib/tra
 import { executionsFor, reportFor } from './reports.js';
 import { buildStrengthAnalysis, nameKey } from '../lib/strengthAnalysis.js';
 import { rescheduleOnGarmin } from '../lib/garminSync.js';
+import { normalizeBlocks, flattenBlocks } from '../lib/functional.js';
 
 // Superserie: lettera del gruppo (A, B, ...) condivisa dagli esercizi da eseguire di seguito
 // serie di riscaldamento in piu' (per Garmin): vero solo se impostato esplicitamente
@@ -28,28 +29,71 @@ async function loadOwnedWorkout(sql, user, id) {
   return { workout };
 }
 
+// Esercizi di un funzionale: dai blocchi (circuito/EMOM/AMRAP/For Time) se ci sono, altrimenti l'elenco semplice
+function functionalPayload(body) {
+  const blocks = normalizeBlocks(body.blocchi);
+  if (blocks.length) return { json: JSON.stringify({ blocchi: blocks }), esercizi: flattenBlocks(blocks) };
+  return { json: null, esercizi: (Array.isArray(body.esercizi) ? body.esercizi : []).filter((exercise) => exercise?.nome) };
+}
+
+async function insertFunctionalExercises(sql, workoutId, esercizi) {
+  const rows = esercizi.map((exercise, index) => ({
+    nome: String(exercise.nome).slice(0, 150), serie: Math.min(Math.max(Math.round(Number(exercise.serie) || 1), 1), 50),
+    ripetizioni: exercise.ripetizioni ? String(exercise.ripetizioni).slice(0, 50) : null, carico: exercise.carico ? String(exercise.carico).slice(0, 50) : null,
+    note: exercise.note || null, video: exercise.videoUrl || null, pos: index,
+  }));
+  if (!rows.length) return;
+  await sql`
+    INSERT INTO calendar_workout_exercises (workout_id, nome, serie, ripetizioni, carico, note, video_url, order_index)
+    SELECT ${workoutId}::int, nome, serie, ripetizioni, carico, note, video, pos
+    FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS x(nome text, serie int, ripetizioni text, carico text, note text, video text, pos int)
+  `;
+}
+
 app.post('/functional', roleCheck('personal_trainer'), async (c) => {
   const user = c.get('user');
-  const { utenteId, data, titolo, descrizione, durataMinuti, rpePianificato, esercizi = [] } = await c.req.json();
+  const body = await c.req.json();
+  const { utenteId, data, titolo, descrizione, durataMinuti, rpePianificato } = body;
   if (!utenteId || !data || !titolo) return c.json({ message: 'utenteId, data e titolo sono richiesti' }, 400);
   const sql = db(c.env);
   if (!await assertCoachOwnsAthlete(sql, user.userId, Number(utenteId))) return c.json({ message: 'Accesso negato' }, 403);
+  const payload = functionalPayload(body);
   const inserted = await sql`
-    INSERT INTO calendar_workouts (utenteid, coach_userid, data, tipo, titolo, descrizione, durata_minuti, durata_secondi, rpe_pianificato, stato)
+    INSERT INTO calendar_workouts (utenteid, coach_userid, data, tipo, titolo, descrizione, durata_minuti, durata_secondi, rpe_pianificato, stato, funzionale_json)
     VALUES (${utenteId}, ${user.userId}, ${data}, 'funzionale', ${titolo}, ${descrizione || null}, ${durataMinuti || null},
-            ${durataMinuti ? Number(durataMinuti) * 60 : null}, ${rpePianificato || null}, 'pianificato')
+            ${durataMinuti ? Number(durataMinuti) * 60 : null}, ${rpePianificato || null}, 'pianificato', ${payload.json})
     RETURNING *
   `;
-  for (let index = 0; index < esercizi.length; index += 1) {
-    const exercise = esercizi[index];
-    if (!exercise?.nome) continue;
-    await sql`
-      INSERT INTO calendar_workout_exercises (workout_id, nome, serie, ripetizioni, carico, note, video_url, order_index)
-      VALUES (${inserted[0].workout_id}, ${exercise.nome}, ${Math.min(Math.max(Math.round(Number(exercise.serie) || 1), 1), 50)}, ${exercise.ripetizioni || null}, ${exercise.carico || null}, ${exercise.note || null}, ${exercise.videoUrl || null}, ${index})
-    `;
-  }
+  await insertFunctionalExercises(sql, inserted[0].workout_id, payload.esercizi);
   await notifyNewWorkout(sql, inserted[0], user.userId);
   return c.json(inserted[0], 201);
+});
+
+// PUT /calendar/:id/functional — modifica di un funzionale (blocchi ed esercizi riscritti)
+app.put('/:id{[0-9]+}/functional', roleCheck('personal_trainer'), async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const owned = await loadOwnedWorkout(sql, user, id);
+  if (owned.error) return c.json({ message: owned.error }, owned.status);
+  const body = await c.req.json().catch(() => ({}));
+  const { data, titolo, descrizione, durataMinuti, rpePianificato } = body;
+  if (!data || !titolo) return c.json({ message: 'Data e titolo sono richiesti' }, 400);
+  const payload = functionalPayload(body);
+  const updated = await sql`
+    UPDATE calendar_workouts SET data = ${data}, titolo = ${titolo}, descrizione = ${descrizione || null},
+      durata_minuti = ${durataMinuti || null}, durata_secondi = ${durataMinuti ? Number(durataMinuti) * 60 : null},
+      rpe_pianificato = ${rpePianificato || null}, funzionale_json = ${payload.json}, updated_at = NOW()
+    WHERE workout_id = ${id}
+    RETURNING *
+  `;
+  // prima i nuovi esercizi, poi via i vecchi: se qualcosa va storto non resta vuoto
+  const previous = (await sql`SELECT exercise_id FROM calendar_workout_exercises WHERE workout_id = ${id}`).map((row) => row.exercise_id);
+  await insertFunctionalExercises(sql, id, payload.esercizi);
+  if (previous.length) await sql`DELETE FROM calendar_workout_exercises WHERE exercise_id = ANY(${previous})`;
+  // calendario Garmin: allenamento aggiornato (o spostato) anche sull'orologio
+  const garmin = await rescheduleOnGarmin(sql, c.env, updated[0].utenteid, id).catch(() => null);
+  return c.json({ ...updated[0], garmin });
 });
 
 async function syncSourceWorkouts(sql, utenteId, includeStrength) {

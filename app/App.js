@@ -307,6 +307,7 @@ function StrengthStack() {
       <Stack.Screen name="StrengthSheetEditor" component={StrengthSheetEditorScreen} options={({ route }) => ({ title: route.params?.editSheet ? 'Modifica scheda' : 'Nuova scheda' })} />
       <Stack.Screen name="WorkoutDetail" component={WorkoutDetailScreen} options={{ title: 'Dettaglio workout' }} />
       <Stack.Screen name="WorkoutEditor" component={WorkoutEditorScreen} options={{ title: 'Nuova scheda' }} />
+      <Stack.Screen name="FunctionalWorkoutEditor" component={FunctionalWorkoutEditorScreen} options={{ title: 'Allenamento funzionale' }} />
       <Stack.Screen name="Clients" component={ClientsScreen} options={{ title: 'I miei atleti' }} />
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profilo' }} />
       <Stack.Screen name="Feedback" component={FeedbackScreen} options={{ title: 'Feedback / errori app' }} />

@@ -1,3 +1,4 @@
+import { parseBlocks, flattenBlocks, blockTitle, exerciseText } from './functional.js';
 // Garmin Connect Developer Program: OAuth2 PKCE, chiamate alle API e conversione degli allenamenti LPT
 // nel formato della Training API V2 (endurance e forza).
 
@@ -410,9 +411,79 @@ function buildCircuitWorkout(workout, exercises) {
   return wrapWorkout(workout, 'STRENGTH_TRAINING', out);
 }
 
+/**
+ * Funzionale a blocchi: ogni blocco diventa una parte dell'allenamento sull'orologio.
+ *  circuito / For Time -> esercizi in sequenza ripetuti per i giri (blocco "ripeti")
+ *  EMOM -> un passo a tempo per esercizio, lungo quanto l'intervallo, ripetuto fino a riempire i minuti
+ *  AMRAP -> un unico passo a tempo con la sequenza nella descrizione (i giri li conta l'atleta)
+ *  recupero dopo il blocco -> passo di recupero a tempo
+ */
+function buildBlocksWorkout(workout, blocks) {
+  let order = 0;
+  const out = [];
+  const exerciseStep = (row) => {
+    const amount = functionalAmount(row.carico);
+    const timed = amount ? null : repsAsSeconds(row.ripetizioni);
+    const reps = amount || timed ? null : firstNumber(row.ripetizioni);
+    return {
+      ...emptyStep, type: 'WorkoutStep', stepOrder: (order += 1), intensity: 'ACTIVE',
+      description: cleanText([row.nome, row.ripetizioni, row.carico, row.note].filter(Boolean).join(' · '), 512),
+      ...(amount || (timed ? { durationType: 'TIME', durationValue: timed }
+        : reps ? { durationType: 'REPS', durationValue: Math.round(reps) } : { durationType: 'OPEN', durationValue: null })),
+      targetType: 'OPEN',
+      ...matchExercise(row.nome),
+    };
+  };
+  const repeatOf = (times, makeSteps) => {
+    const repeat = { ...emptyStep, type: 'WorkoutRepeatStep', stepOrder: (order += 1), repeatType: 'REPEAT_UNTIL_STEPS_CMPLT', repeatValue: times, intensity: 'ACTIVE', skipLastRestStep: false, steps: [] };
+    repeat.steps = makeSteps();
+    return repeat;
+  };
+  for (const block of blocks) {
+    if (order >= 90) break; // limite Garmin: 100 step per allenamento
+    const rows = flattenBlocks([block]);
+    const title = blockTitle(block);
+    if (block.tipo === 'amrap') {
+      out.push({
+        ...emptyStep, type: 'WorkoutStep', stepOrder: (order += 1), intensity: 'ACTIVE',
+        description: cleanText(`${title}: ${block.esercizi.map(exerciseText).join(', ')}`, 512),
+        durationType: 'TIME', durationValue: block.minuti * 60, targetType: 'OPEN',
+      });
+    } else if (block.tipo === 'emom') {
+      const every = block.ogni || 60;
+      const slots = Math.max(1, Math.floor((block.minuti * 60) / every));
+      const rounds = Math.max(1, Math.floor(slots / rows.length));
+      const steps = () => rows.map((row, index) => ({
+        ...exerciseStep(row),
+        description: cleanText(`${title} · ${exerciseText(block.esercizi[index])}${row.note ? ` · ${row.note}` : ''}`, 512),
+        durationType: 'TIME', durationValue: every, durationValueType: null,
+      }));
+      if (rounds > 1) out.push(repeatOf(rounds, steps));
+      else out.push(...steps());
+    } else {
+      const prefix = block.tipo === 'fortime' ? `${title} · ` : '';
+      const steps = () => rows.map((row, index) => {
+        const step = exerciseStep(row);
+        return index === 0 && prefix ? { ...step, description: cleanText(`${prefix}${step.description}`, 512) } : step;
+      });
+      if (block.giri > 1) out.push(repeatOf(block.giri, steps));
+      else out.push(...steps());
+    }
+    if (block.recupero) {
+      out.push({ ...emptyStep, type: 'WorkoutStep', stepOrder: (order += 1), intensity: 'REST', description: 'Recupero', durationType: 'TIME', durationValue: block.recupero, targetType: 'OPEN' });
+    }
+  }
+  return out.length ? wrapWorkout(workout, 'STRENGTH_TRAINING', out) : null;
+}
+
 /** Allenamento di forza/funzionale (esercizi del calendario) -> workout STRENGTH_TRAINING */
 export function buildStrengthWorkout(workout, exercises) {
   if (workout?.tipo === 'funzionale') {
+    const blocks = parseBlocks(workout.funzionale_json);
+    if (blocks) {
+      const structured = buildBlocksWorkout(workout, blocks);
+      if (structured) return structured;
+    }
     const circuit = buildCircuitWorkout(workout, exercises);
     if (circuit) return circuit;
   }

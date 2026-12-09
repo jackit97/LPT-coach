@@ -54,6 +54,7 @@ import ActivityCharts, { ZoneBars, LapsTable, fmtClock } from '../components/Act
 import StrengthAnalysis from '../components/StrengthAnalysis';
 import ChatThread from '../components/ChatThread';
 import DateField from '../components/DateField';
+import { parseBlocks, blockTitle, amountText, restText } from '../utils/functional';
 import TypeIcon from '../components/TypeIcon';
 
 const SENSAZIONI = ['ottimo', 'buono', 'normale', 'difficile', 'pessimo'];
@@ -523,7 +524,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
 
       {workout.tipo === 'endurance' && <LoadDetail load={workout.load} />}
 
-      {workout.tipo !== 'endurance' && workout.stato === 'completato' && (
+      {workout.tipo !== 'endurance' && workout.tipo !== 'funzionale' && workout.stato === 'completato' && (
         <StrengthAnalysis analysis={workout.analisi_forza} onOpenExercise={openExerciseById} />
       )}
 
@@ -645,18 +646,9 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         </View>
       )}
 
-      {workout.esercizi?.length > 0 && (
-        <View style={styles.section}>
-          <Text style={typography.h3}>{workout.tipo === 'funzionale' ? 'Circuito' : 'Esercizi'}</Text>
-          {workout.tipo === 'funzionale' && (() => {
-            const rounds = Math.max(1, ...workout.esercizi.map((ex) => Number(ex.serie) || 1));
-            return <View style={styles.circuitBox}>
-              <Ionicons name="repeat" size={18} color={colors.primary} />
-              <Text style={styles.circuitText}>{rounds > 1 ? `Ripeti il circuito ${rounds} volte` : 'Circuito da fare 1 volta'}</Text>
-              <Text style={styles.circuitHint}>esercizi in sequenza</Text>
-            </View>;
-          })()}
-          {renderWithSupersets(workout.esercizi, (ex, exIndex, ss) => (
+      {workout.esercizi?.length > 0 && (() => {
+        // riga di un esercizio (tocco: scheda con video, note, esecuzione)
+        const renderExercise = (ex, exIndex, ss) => (
             <Pressable key={ex.exercise_id} style={({ pressed }) => [styles.exerciseRow, ss && inSuperset(ss.first), pressed && { opacity: 0.8 }]} onPress={() => setOpenExercise(ex)}>
               <View style={styles.exerciseHeader}>
                 <SupersetTag info={ss} />
@@ -668,7 +660,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
                 <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
               </View>
               <Text style={styles.exerciseMeta}>
-                {[workout.tipo !== 'funzionale' && ex.serie && `${ex.serie} serie`, ex.riscaldamento === true && '+1 riscaldamento', ex.ripetizioni && `${ex.ripetizioni} rip`, ex.carico, ex.recupero && `rec ${ex.recupero}`]
+                {[ex._fText, workout.tipo !== 'funzionale' && ex.serie && `${ex.serie} serie`, ex.riscaldamento === true && '+1 riscaldamento', ex.ripetizioni && `${ex.ripetizioni} rip`, ex.carico, ex.recupero && `rec ${ex.recupero}`]
                   .filter(Boolean)
                   .join(' · ')}
               </Text>
@@ -684,11 +676,52 @@ export default function WorkoutDetailScreen({ route, navigation }) {
                 </View>
               )}
             </Pressable>
-          ))}
-        </View>
-      )}
+        );
+        const functionalBlocks = workout.tipo === 'funzionale' ? parseBlocks(workout.funzionale_json) : null;
+        if (functionalBlocks) {
+          // funzionale a blocchi: gli esercizi in tabella sono nello stesso ordine dei blocchi
+          let offset = 0;
+          return (
+            <View style={styles.section}>
+              <Text style={typography.h3}>Blocchi</Text>
+              {functionalBlocks.map((block, blockIndex) => {
+                const rows = workout.esercizi.slice(offset, offset + block.esercizi.length);
+                offset += block.esercizi.length;
+                const hint = { circuito: 'esercizi in sequenza', emom: block.esercizi.length > 1 ? 'un esercizio per intervallo, a rotazione' : 'all\'inizio di ogni intervallo', amrap: 'più giri possibili', fortime: 'il più veloce possibile' }[block.tipo];
+                return (
+                  <View key={blockIndex} style={styles.fBlock}>
+                    <View style={styles.circuitBox}>
+                      <View style={styles.fBadge}><Text style={styles.fBadgeText}>{String.fromCharCode(65 + blockIndex)}</Text></View>
+                      <Text style={[styles.circuitText, { flexShrink: 1 }]}>{blockTitle(block)}</Text>
+                      {!!hint && <Text style={styles.circuitHint}>{hint}</Text>}
+                    </View>
+                    {!!block.nome && <Text style={styles.fBlockName}>{block.nome}</Text>}
+                    {rows.map((ex, index) => renderExercise({ ...ex, carico: null, ripetizioni: null, _fText: amountText(block.esercizi[index] || {}) }, index, null))}
+                    {!!block.recupero && <Text style={styles.fRest}>⏸ {restText(block.recupero)}</Text>}
+                  </View>
+                );
+              })}
+            </View>
+          );
+        }
+        return (
+          <View style={styles.section}>
+            <Text style={typography.h3}>{workout.tipo === 'funzionale' ? 'Circuito' : 'Esercizi'}</Text>
+            {workout.tipo === 'funzionale' && (() => {
+              const rounds = Math.max(1, ...workout.esercizi.map((ex) => Number(ex.serie) || 1));
+              return <View style={styles.circuitBox}>
+                <Ionicons name="repeat" size={18} color={colors.primary} />
+                <Text style={styles.circuitText}>{rounds > 1 ? `Ripeti il circuito ${rounds} volte` : 'Circuito da fare 1 volta'}</Text>
+                <Text style={styles.circuitHint}>esercizi in sequenza</Text>
+              </View>;
+            })()}
+            {renderWithSupersets(workout.esercizi, renderExercise)}
+          </View>
+        );
+      })()}
 
-      {workout.tipo !== 'endurance' && workout.stato !== 'completato' && (
+      {/* analisi di carichi e volumi: solo pesistica (nei funzionali metri/kcal non sono kg) */}
+      {workout.tipo !== 'endurance' && workout.tipo !== 'funzionale' && workout.stato !== 'completato' && (
         <StrengthAnalysis analysis={workout.analisi_forza} onOpenExercise={openExerciseById} />
       )}
 
@@ -756,7 +789,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
 
       {isCoach ? (
         <View style={styles.coachActions}>
-          <Pressable style={styles.secondaryButton} onPress={() => navigation.navigate(workout.tipo === 'endurance' ? 'EnduranceWorkoutEditor' : 'WorkoutEditor', { workoutId: workout.workout_id })}>
+          <Pressable style={styles.secondaryButton} onPress={() => navigation.navigate(workout.tipo === 'endurance' ? 'EnduranceWorkoutEditor' : workout.tipo === 'funzionale' ? 'FunctionalWorkoutEditor' : 'WorkoutEditor', { workoutId: workout.workout_id })}>
             <Text style={styles.secondaryButtonText}>Modifica</Text>
           </Pressable>
           <Pressable style={[styles.secondaryButton, librarySaved && styles.savedButton]} onPress={saveToLibrary} disabled={savingLibrary}>
@@ -884,6 +917,11 @@ const styles = StyleSheet.create({
   detailLine: { ...typography.caption, marginTop: spacing.xs },
   stepRow: { backgroundColor: colors.surfaceAlt, borderRadius: radius.sm, padding: spacing.sm, marginTop: spacing.xs },
   stepTitle: { color: colors.text, fontWeight: '700', fontSize: 13 },
+  fBlock: { marginTop: spacing.sm },
+  fBadge: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  fBadgeText: { color: '#fff', fontWeight: '800', fontSize: 12 },
+  fBlockName: { fontWeight: '700', color: colors.text, marginTop: spacing.xs },
+  fRest: { color: colors.textMuted, fontSize: 13, fontWeight: '600', marginTop: spacing.xs, marginLeft: spacing.xs },
   circuitBox: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexWrap: 'wrap', marginTop: spacing.sm, backgroundColor: colors.primaryLight, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   circuitText: { color: colors.primary, fontWeight: '800', fontSize: 15 },
   circuitHint: { color: colors.textMuted, fontSize: 12 },

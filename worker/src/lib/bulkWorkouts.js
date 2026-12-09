@@ -75,7 +75,7 @@ export async function insertWorkoutsBulk(sql, items) {
       data: item.data, tipo: item.tipo || 'forza', titolo: text(item.titolo, 200) || 'Allenamento', descrizione: item.descrizione || null,
       durata_minuti: minutes, durata_secondi: int(item.durataSecondi) || (minutes ? minutes * 60 : null),
       rpe_pianificato: int(item.rpe ?? item.endurance?.rpe_target), colore: text(item.colore, 20), sport: text(sport, 20),
-      stato: item.stato || 'pianificato', schedaid: item.schedaid || null,
+      stato: item.stato || 'pianificato', schedaid: item.schedaid || null, funzionale_json: item.funzionale_json || null,
     });
     (item.esercizi || []).forEach((ex, position) => {
       if (!String(ex?.nome || '').trim()) return;
@@ -101,12 +101,12 @@ export async function insertWorkoutsBulk(sql, items) {
   }
   const inserted = await sql`
     INSERT INTO calendar_workouts (workout_id, utenteid, coach_userid, endurance_session_id, data, tipo, titolo, descrizione,
-                                   durata_minuti, durata_secondi, rpe_pianificato, colore, sport, stato, schedaid)
+                                   durata_minuti, durata_secondi, rpe_pianificato, colore, sport, stato, schedaid, funzionale_json)
     SELECT workout_id, utenteid, coach_userid, endurance_session_id, data, tipo, titolo, descrizione,
-           durata_minuti, durata_secondi, rpe_pianificato, colore, sport, stato, schedaid
+           durata_minuti, durata_secondi, rpe_pianificato, colore, sport, stato, schedaid, funzionale_json
     FROM jsonb_to_recordset(${JSON.stringify(workouts)}::jsonb) AS x(workout_id int, utenteid int, coach_userid int, endurance_session_id int,
       data date, tipo text, titolo text, descrizione text, durata_minuti int, durata_secondi int, rpe_pianificato int, colore text,
-      sport text, stato text, schedaid int)
+      sport text, stato text, schedaid int, funzionale_json text)
     RETURNING *
   `;
   if (exercises.length) {

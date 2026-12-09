@@ -7,6 +7,7 @@ import { insertWorkoutsBulk } from '../lib/bulkWorkouts.js';
 import { loadMergedZones } from '../lib/athleteData.js';
 import { hrToZone } from '../lib/trainingLoad.js';
 import { exercisesFromFileSets } from '../lib/strengthAnalysis.js';
+import { normalizeBlocks } from '../lib/functional.js';
 
 // Superserie: lettera del gruppo (A, B, ...) condivisa dagli esercizi da eseguire di seguito
 const warmup = (value) => value === true || value === 'true' || value === 1;
@@ -164,10 +165,10 @@ async function insertWorkoutFromSnapshot(sql, coachId, utenteId, data, snap) {
   }
   const workouts = await sql`
     INSERT INTO calendar_workouts
-      (utenteid, coach_userid, endurance_session_id, data, tipo, titolo, descrizione, durata_minuti, durata_secondi, rpe_pianificato, colore, sport, stato)
+      (utenteid, coach_userid, endurance_session_id, data, tipo, titolo, descrizione, durata_minuti, durata_secondi, rpe_pianificato, colore, sport, stato, funzionale_json)
     VALUES (${utenteId}, ${coachId}, ${sessionId}, ${data}, ${snap.tipo || 'forza'}, ${snap.titolo}, ${snap.descrizione || null},
       ${snap.durataMinuti || null}, ${snap.durataSecondi || (snap.durataMinuti ? snap.durataMinuti * 60 : null)}, ${snap.rpe || snap.endurance?.rpe_target || null},
-      ${snap.colore || null}, ${sport}, 'pianificato')
+      ${snap.colore || null}, ${sport}, 'pianificato', ${snap.funzionale_json || null})
     RETURNING *
   `;
   const workout = workouts[0];
@@ -198,7 +199,7 @@ app.post('/duplicate/:id', async (c) => {
   const created = await insertWorkoutFromSnapshot(sql, user.userId, targetId, data, {
     tipo: w.tipo, titolo: w.titolo, descrizione: w.descrizione, durataMinuti: w.durata_minuti,
     durataSecondi: w.durata_secondi, rpe: w.rpe_pianificato, colore: w.colore, sport: w.sport,
-    esercizi: snap.esercizi, endurance: snap.endurance,
+    esercizi: snap.esercizi, endurance: snap.endurance, funzionale_json: w.funzionale_json || null,
   });
   await notifyNewWorkout(sql, created, user.userId);
   return c.json(created, 201);
@@ -227,9 +228,9 @@ app.post('/templates/from-workout/:id', async (c) => {
     sport: snap.endurance.sport || w.sport, elevation_m: snap.endurance.elevation_m, video_urls_json: snap.endurance.video_urls_json,
   }) : null;
   const templates = await sql`
-    INSERT INTO workouttemplates (ptuserid, nometemplate, notegenerali, tipo, durata_minuti, durata_secondi, endurance_json, rpe_pianificato)
+    INSERT INTO workouttemplates (ptuserid, nometemplate, notegenerali, tipo, durata_minuti, durata_secondi, endurance_json, rpe_pianificato, funzionale_json)
     VALUES (${user.userId}, ${(nomeTemplate || w.titolo).trim()}, ${w.external_provider ? null : (w.descrizione || null)}, ${w.tipo || 'forza'},
-      ${w.durata_minuti || null}, ${w.durata_secondi || null}, ${enduranceJson}, ${w.rpe_pianificato || null})
+      ${w.durata_minuti || null}, ${w.durata_secondi || null}, ${enduranceJson}, ${w.rpe_pianificato || null}, ${w.funzionale_json || null})
     RETURNING templateid
   `;
   const templateId = templates[0].templateid;
@@ -299,6 +300,8 @@ function templateFields(body) {
     durataMinuti: minutes,
     durataSecondi: int(body.durataSecondi, 10000000) || (minutes ? minutes * 60 : null),
     rpe: int(body.rpePianificato, 10),
+    // funzionale a blocchi (circuito/EMOM/AMRAP/For Time)
+    funzionaleJson: tipo === 'funzionale' && normalizeBlocks(body.blocchi).length ? JSON.stringify({ blocchi: normalizeBlocks(body.blocchi) }) : null,
     enduranceJson: tipo === 'endurance' && endurance ? JSON.stringify({
       ...endurance,
       steps_json: endurance.steps_json && typeof endurance.steps_json !== 'string' ? JSON.stringify(endurance.steps_json) : endurance.steps_json || null,
@@ -363,9 +366,9 @@ app.post('/templates/:id{[0-9]+}/duplicate', async (c) => {
   if (!source) return c.json({ message: 'Allenamento non trovato' }, 404);
   const { nomeTemplate } = await c.req.json().catch(() => ({}));
   const rows = await sql`
-    INSERT INTO workouttemplates (ptuserid, nometemplate, notegenerali, tipo, durata_minuti, durata_secondi, endurance_json, rpe_pianificato)
+    INSERT INTO workouttemplates (ptuserid, nometemplate, notegenerali, tipo, durata_minuti, durata_secondi, endurance_json, rpe_pianificato, funzionale_json)
     VALUES (${user.userId}, ${String(nomeTemplate || `${source.nometemplate} (copia)`).trim().slice(0, 150)}, ${source.notegenerali}, ${source.tipo},
-            ${source.durata_minuti}, ${source.durata_secondi}, ${source.endurance_json}, ${source.rpe_pianificato})
+            ${source.durata_minuti}, ${source.durata_secondi}, ${source.endurance_json}, ${source.rpe_pianificato}, ${source.funzionale_json || null})
     RETURNING templateid
   `;
   try {
@@ -403,8 +406,8 @@ app.post('/templates', async (c) => {
   if (!fields.nome) return c.json({ message: 'Dai un nome all\'allenamento' }, 400);
   const sql = db(c.env);
   const rows = await sql`
-    INSERT INTO workouttemplates (ptuserid, nometemplate, notegenerali, tipo, durata_minuti, durata_secondi, endurance_json, rpe_pianificato)
-    VALUES (${user.userId}, ${fields.nome}, ${fields.note}, ${fields.tipo}, ${fields.durataMinuti}, ${fields.durataSecondi}, ${fields.enduranceJson}, ${fields.rpe})
+    INSERT INTO workouttemplates (ptuserid, nometemplate, notegenerali, tipo, durata_minuti, durata_secondi, endurance_json, rpe_pianificato, funzionale_json)
+    VALUES (${user.userId}, ${fields.nome}, ${fields.note}, ${fields.tipo}, ${fields.durataMinuti}, ${fields.durataSecondi}, ${fields.enduranceJson}, ${fields.rpe}, ${fields.funzionaleJson})
     RETURNING templateid
   `;
   await saveTemplateExercises(sql, rows[0].templateid, body.esercizi || []);
@@ -429,6 +432,7 @@ app.put('/templates/:id{[0-9]+}', async (c) => {
       durata_secondi = ${body.durataMinuti !== undefined || body.durataSecondi !== undefined ? fields.durataSecondi : existing.durata_secondi},
       rpe_pianificato = ${body.rpePianificato !== undefined ? fields.rpe : existing.rpe_pianificato},
       endurance_json = ${body.endurance !== undefined ? fields.enduranceJson : existing.endurance_json},
+      funzionale_json = ${body.blocchi !== undefined ? fields.funzionaleJson : existing.funzionale_json || null},
       updatedat = NOW()
     WHERE templateid = ${id}
   `;
@@ -453,6 +457,7 @@ function templateSnapshot(template, titolo) {
       recupero: e.recupero, note: e.descrizione, video_url: e.videourl, superserie: e.superserie || null, riscaldamento: e.riscaldamento === true,
     })),
     endurance,
+    funzionale_json: template.funzionale_json || null,
   };
 }
 
@@ -482,7 +487,7 @@ async function coachOwnsAll(sql, coachId, athleteIds) {
 const bulkItem = (coachId, athleteId, data, snap) => ({
   utenteId: athleteId, coachId, data, tipo: snap.tipo, titolo: snap.titolo, descrizione: snap.descrizione,
   durataMinuti: snap.durataMinuti, durataSecondi: snap.durataSecondi, rpe: snap.rpe, colore: snap.colore, sport: snap.sport,
-  esercizi: snap.esercizi, endurance: snap.endurance,
+  esercizi: snap.esercizi, endurance: snap.endurance, funzionale_json: snap.funzionale_json || null,
 });
 const MAX_BULK = 200;
 
