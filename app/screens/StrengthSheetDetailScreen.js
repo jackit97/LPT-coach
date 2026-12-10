@@ -125,6 +125,7 @@ export default function StrengthSheetDetailScreen({ route, navigation }) {
         isCoach={isCoach}
         onClose={() => setOpenExercise(null)}
         onSaved={onNoteSaved}
+        history={{ athleteId: isCoach ? targetUserId : null }}
       />
     </ScrollView>
   );

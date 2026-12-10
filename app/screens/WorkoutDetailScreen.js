@@ -735,6 +735,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         allowExecution={workout.tipo !== 'endurance'}
         onExecutionChange={onExecutionChange}
         onSetsSaved={onSetsSaved}
+        history={workout.tipo === 'forza' ? { athleteId: workout.utenteid, before: String(workout.data || '').slice(0, 10), excludeWorkoutId: workout.workout_id } : null}
       />
 
       {workout.tipo !== 'endurance' && workout.esercizi?.length > 0 && (workout.report || (!isCoach && workout.stato === 'completato')) && (

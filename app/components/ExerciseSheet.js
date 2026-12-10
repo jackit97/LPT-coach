@@ -6,6 +6,7 @@ import { InlinePlayer } from './VideoPlayer';
 import { parseVideo } from '../utils/video';
 import { pickExecutionVideo, uploadExecutionVideo, MAX_VIDEO_MB } from '../utils/videoUpload';
 import { colors, radius, spacing } from '../theme';
+import ExerciseHistory from './ExerciseHistory';
 
 // Popup dell'esercizio: indicazioni del coach (serie, ripetizioni, carico, recupero, note),
 // video tutorial e note personali dell'atleta.
@@ -22,7 +23,8 @@ function initialSets(exercise) {
   return Array.from({ length: count }, () => ({ reps: plannedText(exercise?.ripetizioni), kg: plannedText(exercise?.carico).replace(/\s*kg$/i, '') }));
 }
 
-export default function ExerciseSheet({ visible, exercise, source, isCoach, onClose, onSaved, allowExecution = false, onExecutionChange, onSetsSaved }) {
+// history: { athleteId, before, excludeWorkoutId } -> storico dei carichi dello stesso esercizio nelle sedute precedenti
+export default function ExerciseSheet({ visible, exercise, source, isCoach, onClose, onSaved, allowExecution = false, onExecutionChange, onSetsSaved, history = null }) {
   const { width, height } = useWindowDimensions();
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -187,6 +189,17 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
                   </View>
                 ))}
               </View>
+            )}
+
+            {!!history && (
+              <ExerciseHistory
+                key={exercise.exercise_id || exercise.esercizioid}
+                nome={exercise.nome}
+                athleteId={history.athleteId}
+                before={history.before}
+                excludeWorkoutId={history.excludeWorkoutId}
+                isCoach={isCoach}
+              />
             )}
 
             {trackSets && (

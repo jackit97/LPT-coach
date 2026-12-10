@@ -11,6 +11,7 @@ import { EditorSupersetHeader, editorSegment } from '../components/SupersetTag';
 import { Ionicons } from '@expo/vector-icons';
 import { useAthlete } from '../context/AthleteContext';
 import { colors, spacing, radius, typography } from '../theme';
+import ExerciseHistory from '../components/ExerciseHistory';
 
 const addDays = (value, days) => { const date = new Date(`${value}T12:00:00`); date.setDate(date.getDate() + Number(days || 0)); return date.toISOString().slice(0, 10); };
 let exerciseSeq = 0;
@@ -250,6 +251,7 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         {exerciseSearch.dayIndex === dayIndex && exerciseSearch.exerciseIndex === exerciseIndex && exerciseSearch.results.map((result) => <Pressable key={result.id} style={styles.suggestion} onPress={() => selectExercise(dayIndex, exerciseIndex, result)}><Text style={styles.suggestionText}>{result.nome}</Text></Pressable>)}
         <View style={styles.row}><ValuePicker value={exercise.serie} field="serie" label="Serie" onChange={(value) => updateExercise(dayIndex, exerciseIndex, 'serie', value)} style={styles.small} /><ValuePicker value={exercise.ripetizioni} field="ripetizioni" label="Rip" onChange={(value) => updateExercise(dayIndex, exerciseIndex, 'ripetizioni', value)} style={styles.small} /><TextInput value={exercise.recupero} onChangeText={(value) => updateExercise(dayIndex, exerciseIndex, 'recupero', value)} style={[styles.input, styles.medium]} placeholder="Recupero" /></View>
         <TextInput value={exercise.descrizione} onChangeText={(value) => updateExercise(dayIndex, exerciseIndex, 'descrizione', value)} style={styles.input} placeholder="Descrizione" />
+        {!templateMode && !!targetUserId && <ExerciseHistory nome={exercise.nome} athleteId={targetUserId} isCoach defaultOpen={false} />}
         <View style={styles.warmupRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.warmupLabel}>Serie di riscaldamento</Text>

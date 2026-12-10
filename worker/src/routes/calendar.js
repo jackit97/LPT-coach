@@ -894,6 +894,58 @@ app.put('/exercises/:id{[0-9]+}/sets', async (c) => {
 });
 
 // GET /calendar/:id - full detail (exercises + feedback)
+// GET /calendar/exercise-history?nome=&utenteId=&before=YYYY-MM-DD&exclude=workoutId
+// Storico di un esercizio (per nome) nelle sedute precedenti: serie eseguite, carico massimo e volume.
+// L'atleta vede il suo; il coach quello dei suoi atleti (anche mentre crea la nuova scheda).
+app.get('/exercise-history', async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const utenteId = user.ruolo === 'cliente' ? user.userId : Number(c.req.query('utenteId'));
+  if (!utenteId) return c.json({ message: 'utenteId richiesto per il coach' }, 400);
+  if (user.ruolo !== 'cliente' && !await assertCoachOwnsAthlete(sql, user.userId, utenteId)) return c.json({ message: 'Accesso negato' }, 403);
+  const key = nameKey(c.req.query('nome'));
+  if (key.length < 2) return c.json([]);
+  const beforeParam = String(c.req.query('before') || '').slice(0, 10);
+  const before = /^\d{4}-\d{2}-\d{2}$/.test(beforeParam) ? beforeParam : addDaysIso(todayIso(), 1);
+  const exclude = Number(c.req.query('exclude')) || 0;
+  const rows = await sql`
+    SELECT x.exercise_id, x.serie, x.ripetizioni, x.carico, x.serie_eseguite_json, w.workout_id, w.titolo, w.stato,
+           to_char(w.data, 'YYYY-MM-DD') AS data
+    FROM calendar_workout_exercises x
+    JOIN calendar_workouts w ON w.workout_id = x.workout_id
+    WHERE w.utenteid = ${utenteId} AND w.workout_id <> ${exclude}
+      AND w.data < ${before} AND w.data >= ${addDaysIso(before, -365)}
+      AND w.tipo IN ('forza', 'funzionale')
+      AND (w.stato = 'completato' OR x.serie_eseguite_json IS NOT NULL)
+      AND LOWER(REGEXP_REPLACE(TRIM(x.nome), '\\s+', ' ', 'g')) = ${key}
+    ORDER BY w.data DESC, x.exercise_id
+    LIMIT 12
+  `;
+  const toNumber = (value) => {
+    const match = String(value ?? '').replace(',', '.').match(/\d+(\.\d+)?/);
+    return match ? Number(match[0]) : null;
+  };
+  const sessions = [];
+  for (const row of rows) {
+    if (sessions.some((session) => session.workout_id === row.workout_id)) continue; // un esercizio per seduta
+    let sets = [];
+    try { sets = JSON.parse(row.serie_eseguite_json || '[]') || []; } catch { sets = []; }
+    sets = (Array.isArray(sets) ? sets : []).map((set) => ({ reps: set.reps ?? null, kg: set.kg ?? null })).filter((set) => set.reps !== null || set.kg !== null);
+    const kgs = sets.map((set) => toNumber(set.kg)).filter((value) => value !== null);
+    const volume = sets.reduce((sum, set) => sum + (toNumber(set.kg) || 0) * (toNumber(set.reps) || 0), 0);
+    sessions.push({
+      workout_id: row.workout_id, data: row.data, titolo: row.titolo, completato: row.stato === 'completato',
+      pianificato: { serie: row.serie, ripetizioni: row.ripetizioni, carico: row.carico },
+      serie: sets,
+      top_kg: kgs.length ? Math.max(...kgs) : toNumber(row.carico),
+      volume: Math.round(volume),
+      da_programma: !sets.length,
+    });
+    if (sessions.length >= 6) break;
+  }
+  return c.json(sessions);
+});
+
 // GET /calendar/search?q=&utenteId= — allenamenti svolti che contengono tutte le parole chiave
 // nel titolo o nella descrizione (anche nome e descrizione dell'attivita' arrivata dall'orologio)
 app.get('/search', async (c) => {
