@@ -1041,6 +1041,10 @@ app.get('/:id', async (c) => {
     feedback: feedback[0] || null,
     endurance,
     scheda,
+    // settimane successive della stessa giornata di scheda ancora da fare (per "applica anche alle successive")
+    settimane_successive: workout.schedaid && user.ruolo !== 'cliente'
+      ? Number((await sql`SELECT COUNT(*)::int AS n FROM calendar_workouts WHERE schedaid = ${workout.schedaid} AND workout_id <> ${workout.workout_id} AND data > ${isoDay(workout.data)} AND stato <> 'completato'`)[0]?.n || 0)
+      : 0,
   });
 });
 
@@ -1250,14 +1254,8 @@ app.delete('/:id', async (c) => {
 });
 
 // Replace the exercise list of a workout (coach)
-app.put('/:id/exercises', roleCheck('personal_trainer'), async (c) => {
-  const sql = db(c.env);
-  const id = Number(c.req.param('id'));
-  const owned = await loadOwnedWorkout(sql, c.get('user'), id);
-  if (owned.error) return c.json({ message: owned.error }, owned.status);
-  const { esercizi } = await c.req.json();
-  if (!Array.isArray(esercizi)) return c.json({ message: 'esercizi deve essere un array' }, 400);
-
+// Riscrive gli esercizi di un allenamento del calendario.
+async function replaceWorkoutExercises(sql, id, esercizi) {
   // note, serie (kg/ripetizioni) e video/dubbi gia' registrati dall'atleta restano sugli esercizi con lo stesso nome.
   // Prima si creano i nuovi esercizi, poi si spostano video e dubbi e solo alla fine si tolgono i vecchi
   // (cancellarli per primi eliminava anche i video di esecuzione collegati).
@@ -1298,7 +1296,65 @@ app.put('/:id/exercises', roleCheck('personal_trainer'), async (c) => {
   }
   const oldIds = previous.map((row) => row.exercise_id);
   if (oldIds.length) await sql`DELETE FROM calendar_workout_exercises WHERE exercise_id = ANY(${oldIds})`;
+}
+
+// Modifica applicata anche alle settimane successive della stessa giornata di scheda:
+// stessi esercizi (ordine, serie, ripetizioni, recupero, note, superserie, riscaldamento) negli allenamenti
+// futuri non svolti; ogni settimana tiene il suo carico sugli esercizi che c'erano gia'. Si aggiorna anche la scheda.
+async function applyToFollowingWeeks(sql, workout, esercizi) {
+  const following = await sql`
+    SELECT workout_id FROM calendar_workouts
+    WHERE schedaid = ${workout.schedaid} AND workout_id <> ${workout.workout_id}
+      AND data > ${isoDay(workout.data)} AND stato <> 'completato'
+    ORDER BY data
+  `;
+  for (const { workout_id: otherId } of following) {
+    const current = await sql`SELECT nome, carico FROM calendar_workout_exercises WHERE workout_id = ${otherId}`;
+    const loads = new Map(current.map((row) => [nameKey(row.nome), row.carico]));
+    await replaceWorkoutExercises(sql, otherId, esercizi.map((exercise) => (
+      loads.has(nameKey(exercise.nome)) ? { ...exercise, carico: loads.get(nameKey(exercise.nome)) } : exercise
+    )));
+  }
+  // la scheda (vista "Pesistica" e settimane aggiunte allungando la scadenza) segue la modifica
+  const existing = await sql`SELECT esercizioid, nomeesercizio, descrizione FROM esercizischeda WHERE schedaid = ${workout.schedaid}`;
+  const byName = new Map(existing.map((row) => [nameKey(row.nomeesercizio), row]));
+  const toUpdate = [];
+  const toInsert = [];
+  let position = 0;
+  for (const exercise of esercizi) {
+    if (!String(exercise?.nome || '').trim()) continue;
+    const match = byName.get(nameKey(exercise.nome));
+    const row = sheetExerciseRow(workout.schedaid, { ...exercise, descrizione: match?.descrizione || null }, position);
+    if (match) { toUpdate.push({ ...row, id: match.esercizioid }); byName.delete(nameKey(exercise.nome)); } else toInsert.push(row);
+    position += 1;
+  }
+  if (toUpdate.length) {
+    await sql`
+      UPDATE esercizischeda SET nomeesercizio = x.nome, serie = x.serie, ripetizioni = x.ripetizioni, recupero = x.recupero,
+        noteutente = x.note, order_index = x.pos, superserie = x.superserie, riscaldamento = x.riscaldamento
+      FROM jsonb_to_recordset(${JSON.stringify(toUpdate)}::jsonb) AS x(id int, nome text, serie int, ripetizioni text, recupero text, note text, pos int, superserie text, riscaldamento boolean)
+      WHERE esercizischeda.esercizioid = x.id
+    `;
+  }
+  const removed = [...byName.values()].map((row) => row.esercizioid);
+  if (removed.length) await sql`DELETE FROM esercizischeda WHERE esercizioid = ANY(${removed})`;
+  await insertSheetExercisesBulk(sql, toInsert);
+  return following.length;
+}
+
+// PUT /calendar/:id/exercises { esercizi, applicaSuccessive }
+app.put('/:id/exercises', roleCheck('personal_trainer'), async (c) => {
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const owned = await loadOwnedWorkout(sql, c.get('user'), id);
+  if (owned.error) return c.json({ message: owned.error }, owned.status);
+  const { esercizi, applicaSuccessive } = await c.req.json();
+  if (!Array.isArray(esercizi)) return c.json({ message: 'esercizi deve essere un array' }, 400);
+  await replaceWorkoutExercises(sql, id, esercizi);
+  let successive = 0;
+  if (applicaSuccessive && owned.workout.schedaid) successive = await applyToFollowingWeeks(sql, owned.workout, esercizi);
   const rows = await sql`SELECT * FROM calendar_workout_exercises WHERE workout_id = ${id} ORDER BY order_index ASC`;
+  if (applicaSuccessive) return c.json({ esercizi: rows, settimaneAggiornate: successive });
   return c.json(rows);
 });
 

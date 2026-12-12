@@ -29,6 +29,8 @@ export default function WorkoutEditorScreen({ route, navigation }) {
   const editId = route.params?.workout?.workout_id || route.params?.workoutId || null;
   const isEdit = !!editId;
   const [existing, setExisting] = useState(route.params?.workout || null);
+  // giornata di una scheda: la modifica puo' valere anche per le settimane successive
+  const [applyFollowing, setApplyFollowing] = useState(false);
 
   const [data, setData] = useState(route.params?.date || new Date().toISOString().slice(0, 10));
   const [tipo, setTipo] = useState(route.params?.sport === 'funzionale' ? 'funzionale' : 'forza');
@@ -170,7 +172,9 @@ export default function WorkoutEditorScreen({ route, navigation }) {
       let workoutId = editId;
       if (isEdit) {
         await api.put(`/calendar/${workoutId}`, payload);
-        await api.put(`/calendar/${workoutId}/exercises`, { esercizi: payload.esercizi });
+        const following = applyFollowing && existing?.schedaid && existing?.settimane_successive > 0;
+        const { data: result } = await api.put(`/calendar/${workoutId}/exercises`, { esercizi: payload.esercizi, applicaSuccessive: following || undefined });
+        if (following && result?.settimaneAggiornate) Alert.alert('Programma aggiornato', `Modifica applicata a questo allenamento e alle ${result.settimaneAggiornate} settimane successive.`);
       } else {
         const { data: created } = await api.post('/calendar', payload);
         workoutId = created.workout_id;
@@ -292,6 +296,24 @@ export default function WorkoutEditorScreen({ route, navigation }) {
         <Pressable style={styles.addExerciseBtn} onPress={addExercise}><Text style={styles.addExerciseText}>+ Aggiungi esercizio</Text></Pressable>
       </View>
 
+      {isEdit && !!existing?.schedaid && existing?.settimane_successive > 0 && (
+        <View style={styles.applyBox}>
+          <Text style={styles.applyTitle}>Questo allenamento fa parte di una programmazione</Text>
+          {[
+            { value: false, label: 'Solo questa settimana', hint: 'Le altre settimane restano come sono.' },
+            { value: true, label: `Anche le settimane successive (${existing.settimane_successive})`, hint: 'Stessi esercizi, ordine, serie, ripetizioni e note negli allenamenti futuri non ancora svolti. Ogni settimana tiene il suo carico sugli esercizi che c\'erano già; aggiornata anche la scheda.' },
+          ].map((option) => (
+            <Pressable key={String(option.value)} style={[styles.applyOption, applyFollowing === option.value && styles.applyOptionOn]} onPress={() => setApplyFollowing(option.value)} accessibilityRole="radio" accessibilityState={{ checked: applyFollowing === option.value }}>
+              <Ionicons name={applyFollowing === option.value ? 'radio-button-on' : 'radio-button-off'} size={20} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.applyLabel}>{option.label}</Text>
+                <Text style={styles.applyHint}>{option.hint}</Text>
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      )}
+
       <View style={styles.actions}>
         <Pressable style={styles.cancelButton} onPress={() => navigation.goBack()} disabled={saving}>
           <Text style={styles.cancelButtonText}>Annulla</Text>
@@ -305,6 +327,12 @@ export default function WorkoutEditorScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  applyBox: { marginTop: spacing.lg, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: spacing.sm },
+  applyTitle: { fontWeight: '800', color: colors.text, fontSize: 14 },
+  applyOption: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start', padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  applyOptionOn: { borderColor: colors.primary, backgroundColor: colors.primaryLight },
+  applyLabel: { fontWeight: '700', color: colors.text, fontSize: 14 },
+  applyHint: { fontSize: 12, color: colors.textMuted, marginTop: 2, lineHeight: 17 },
   warmupRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 4, marginBottom: spacing.xs },
   warmupLabel: { fontSize: 13, fontWeight: '700', color: colors.text },
   warmupHint: { ...typography.caption, fontSize: 11 },
