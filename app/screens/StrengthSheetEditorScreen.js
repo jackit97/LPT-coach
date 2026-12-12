@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAthlete } from '../context/AthleteContext';
 import { colors, spacing, radius, typography } from '../theme';
 import ExerciseHistory from '../components/ExerciseHistory';
+import ExerciseSuggestions from '../components/ExerciseSuggestions';
 
 const addDays = (value, days) => { const date = new Date(`${value}T12:00:00`); date.setDate(date.getDate() + Number(days || 0)); return date.toISOString().slice(0, 10); };
 let exerciseSeq = 0;
@@ -248,7 +249,7 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         {supersetInfo(day.esercizi)[exerciseIndex] && <Text style={styles.ssBadge}>{supersetInfo(day.esercizi)[exerciseIndex].label}</Text>}
         <View style={styles.exerciseTop}><Text style={styles.exerciseNumber}>{exerciseIndex + 1}</Text><View style={{ flex: 1 }}>
 <TextInput value={exercise.nome} onFocus={() => setExerciseSearch({ dayIndex, exerciseIndex, query: exercise.nome || '', results: [] })} onChangeText={(value) => updateExerciseName(dayIndex, exerciseIndex, value)} style={styles.input} placeholder="Cerca esercizio o scrivi manualmente" /></View><Pressable onPress={() => removeExercise(dayIndex, exerciseIndex)} hitSlop={8} style={styles.removeBtn} accessibilityLabel="Elimina esercizio"><Ionicons name="trash-outline" size={18} color={colors.danger} /></Pressable></View>
-        {exerciseSearch.dayIndex === dayIndex && exerciseSearch.exerciseIndex === exerciseIndex && exerciseSearch.results.map((result) => <Pressable key={result.id} style={styles.suggestion} onPress={() => selectExercise(dayIndex, exerciseIndex, result)}><Text style={styles.suggestionText}>{result.nome}</Text></Pressable>)}
+        {exerciseSearch.dayIndex === dayIndex && exerciseSearch.exerciseIndex === exerciseIndex && <ExerciseSuggestions query={exerciseSearch.query} results={exerciseSearch.results} onSelect={(result) => selectExercise(dayIndex, exerciseIndex, result)} />}
         <View style={styles.row}><ValuePicker value={exercise.serie} field="serie" label="Serie" onChange={(value) => updateExercise(dayIndex, exerciseIndex, 'serie', value)} style={styles.small} /><ValuePicker value={exercise.ripetizioni} field="ripetizioni" label="Rip" onChange={(value) => updateExercise(dayIndex, exerciseIndex, 'ripetizioni', value)} style={styles.small} /><TextInput value={exercise.recupero} onChangeText={(value) => updateExercise(dayIndex, exerciseIndex, 'recupero', value)} style={[styles.input, styles.medium]} placeholder="Recupero" /></View>
         <TextInput value={exercise.descrizione} onChangeText={(value) => updateExercise(dayIndex, exerciseIndex, 'descrizione', value)} style={styles.input} placeholder="Descrizione" />
         {!templateMode && !!targetUserId && <ExerciseHistory nome={exercise.nome} athleteId={targetUserId} isCoach defaultOpen={false} />}

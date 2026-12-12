@@ -9,6 +9,7 @@ import { trimpFromRpe } from '../utils/endurance';
 import { useAthlete } from '../context/AthleteContext';
 import { BLOCK_TYPES, UNITS, emptyBlock, blocksOf, flattenBlocks, blockTitle, blocksMinutes } from '../utils/functional';
 import { colors, spacing, radius, typography } from '../theme';
+import ExerciseSuggestions from '../components/ExerciseSuggestions';
 
 // Intervalli EMOM e recuperi tra i blocchi (secondi)
 const EMOM_EVERY = [30, 45, 60, 90, 120, 180];
@@ -217,11 +218,7 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
                 />
                 <Pressable onPress={() => removeExercise(bi, ei)} hitSlop={6} accessibilityLabel="Elimina esercizio"><Ionicons name="close" size={18} color={colors.danger} /></Pressable>
               </View>
-              {search.key === searchKey && search.results.map((result) => (
-                <Pressable key={result.id} style={styles.suggestion} onPress={() => { updateExercise(bi, ei, { nome: result.nome }); setSearch({ key: null, query: '', results: [] }); }}>
-                  <Text style={styles.suggestionText}>{result.nome}</Text>
-                </Pressable>
-              ))}
+              {search.key === searchKey && <ExerciseSuggestions query={search.query} results={search.results} onSelect={(result) => { updateExercise(bi, ei, { nome: result.nome }); setSearch({ key: null, query: '', results: [] }); }} />}
               <View style={styles.row}>
                 <ValuePicker value={exercise.amount} unit={exercise.unit} field={exercise.unit === 'ripetizioni' ? 'ripetizioni' : undefined} label="Valore" onChange={(value) => updateExercise(bi, ei, { amount: value })} style={styles.amount} />
                 <Pressable style={[styles.unit, styles.unitButton]} onPress={() => setUnitPicker({ bi, ei })}><Text>{exercise.unit}</Text></Pressable>

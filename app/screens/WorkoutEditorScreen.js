@@ -13,6 +13,7 @@ import { linkedToNext, normalizeSupersets, supersetInfo, toggleSupersetLink, SUP
 import { EditorSupersetHeader, editorSegment } from '../components/SupersetTag';
 import { colors, spacing, radius, typography, workoutTypeColors } from '../theme';
 import { trimpFromRpe } from '../utils/endurance';
+import ExerciseSuggestions from '../components/ExerciseSuggestions';
 
 const TYPES = [
   { key: 'forza', label: 'Forza' },
@@ -255,11 +256,7 @@ export default function WorkoutEditorScreen({ route, navigation }) {
               />
               <Pressable onPress={() => removeExercise(idx)} style={styles.removeBtn}><Text style={styles.removeBtnText}>✕</Text></Pressable>
             </View>
-            {exerciseSearch.index === idx && exerciseSearch.results.map((exercise) => (
-              <Pressable key={exercise.id} style={styles.exerciseSuggestion} onPress={() => selectExercise(idx, exercise)}>
-                <Text style={styles.exerciseSuggestionText}>{exercise.nome}</Text>
-              </Pressable>
-            ))}
+            {exerciseSearch.index === idx && <ExerciseSuggestions query={exerciseSearch.query} results={exerciseSearch.results} onSelect={(exercise) => selectExercise(idx, exercise)} />}
             <View style={styles.row}>
               <ValuePicker value={String(ex.serie ?? '')} field="serie" label="Serie" onChange={(v) => updateExercise(idx, 'serie', v)} style={styles.quarter} />
               <ValuePicker value={String(ex.ripetizioni ?? '')} field="ripetizioni" label="Rip" onChange={(v) => updateExercise(idx, 'ripetizioni', v)} style={styles.quarter} />
