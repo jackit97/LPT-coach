@@ -216,6 +216,26 @@ export default function WorkoutDetailScreen({ route, navigation }) {
       .catch(() => {});
     return () => { active = false; };
   }, [athleteOfWorkout, isCoach, workout?.external_provider]);
+  // invio di questo solo allenamento a Garmin, nel giorno scelto (anche oggi): se il giorno e' diverso
+  // l'allenamento viene spostato anche nell'app, cosi' l'attivita' svolta si unisce a quello giusto
+  const [garminDay, setGarminDay] = useState(null);
+  const sendToGarminOn = async (day) => {
+    if (day === String(workout?.data || '').slice(0, 10)) { setGarminDay(null); return sendToGarmin(); }
+    setSendingGarmin(true);
+    try {
+      const { data } = await api.put(`/calendar/${workoutId}/sposta`, { data: day });
+      setGarminDay(null);
+      await load();
+      const { data: status } = await api.get('/garmin/status', isCoach ? { params: { utenteId: athleteOfWorkout } } : undefined);
+      setGarmin(status);
+      const label = new Date(`${day}T12:00:00`).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+      Alert.alert('Garmin', [`Allenamento programmato per ${label}.`, data?.garmin].filter(Boolean).join('\n\n'));
+    } catch (e) {
+      Alert.alert('Garmin', e?.response?.data?.message || 'Invio a Garmin non riuscito');
+    } finally {
+      setSendingGarmin(false);
+    }
+  };
   const sendToGarmin = async () => {
     setSendingGarmin(true);
     try {
@@ -595,16 +615,56 @@ export default function WorkoutDetailScreen({ route, navigation }) {
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.garminTitle}>{onGarmin ? '✓ Sul calendario Garmin' : 'Garmin Connect'}</Text>
             <Text style={styles.garminText}>
-              {garminWindow
-                ? (onGarmin ? 'Lo trovi sull\'orologio dopo la sincronizzazione con l\'app Garmin Connect. Se cambia, premi Aggiorna.' : 'Invialo al calendario Garmin per seguirlo dall\'orologio.')
-                : `Si può inviare a Garmin a partire da ${garmin?.giorni || 7} giorni prima.`}
+              {onGarmin
+                ? 'Lo trovi sull\'orologio dopo la sincronizzazione con l\'app Garmin Connect. Se cambia, premi Aggiorna.'
+                : 'Invia solo questo allenamento al calendario Garmin, nel giorno che vuoi (anche oggi).'}
             </Text>
           </View>
-          {garminWindow && (
-            <Pressable style={[styles.garminSend, sendingGarmin && { opacity: 0.6 }]} onPress={sendToGarmin} disabled={sendingGarmin}>
-              {sendingGarmin ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.garminSendText}>{onGarmin ? 'Aggiorna' : '⌚ Invia a Garmin'}</Text>}
-            </Pressable>
+          {garminDay === null && (
+            <View style={{ gap: 6 }}>
+              {onGarmin && (
+                <Pressable style={[styles.garminSend, sendingGarmin && { opacity: 0.6 }]} onPress={sendToGarmin} disabled={sendingGarmin}>
+                  {sendingGarmin ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.garminSendText}>Aggiorna</Text>}
+                </Pressable>
+              )}
+              <Pressable
+                style={[onGarmin ? styles.garminAlt : styles.garminSend, sendingGarmin && { opacity: 0.6 }]}
+                onPress={() => setGarminDay(garminWindow && workoutDay >= isoLocal(new Date()) ? workoutDay : isoLocal(new Date()))}
+                disabled={sendingGarmin}
+              >
+                <Text style={onGarmin ? styles.garminAltText : styles.garminSendText}>{onGarmin ? 'Cambia giorno' : '⌚ Invia a Garmin'}</Text>
+              </Pressable>
+            </View>
           )}
+        </View>
+      )}
+      {canSendGarmin && garminDay !== null && (
+        <View style={styles.garminPicker}>
+          <Text style={styles.garminPickerTitle}>In che giorno lo vuoi fare?</Text>
+          <View style={styles.garminDays}>
+            {Array.from({ length: (garmin?.giorni || 7) + 1 }, (_, index) => {
+              const date = new Date();
+              date.setDate(date.getDate() + index);
+              const iso = isoLocal(date);
+              const label = index === 0 ? 'Oggi' : index === 1 ? 'Domani' : date.toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric' });
+              const selected = garminDay === iso;
+              return (
+                <Pressable key={iso} style={[styles.garminDay, selected && styles.garminDayOn]} onPress={() => setGarminDay(iso)}>
+                  <Text style={[styles.garminDayText, selected && styles.garminDayTextOn]}>{label}</Text>
+                  {iso === workoutDay && <Text style={[styles.garminDayHint, selected && styles.garminDayTextOn]}>previsto</Text>}
+                </Pressable>
+              );
+            })}
+          </View>
+          {garminDay !== workoutDay && (
+            <Text style={styles.garminText}>L'allenamento viene spostato a questo giorno anche nell'app{!isCoach ? ' e il coach riceve una notifica' : ''}.</Text>
+          )}
+          <View style={styles.moveActions}>
+            <Pressable style={styles.moveCancel} onPress={() => setGarminDay(null)} disabled={sendingGarmin}><Text style={styles.moveCancelText}>Annulla</Text></Pressable>
+            <Pressable style={[styles.moveConfirm, { backgroundColor: '#007cc3' }, sendingGarmin && { opacity: 0.6 }]} onPress={() => sendToGarminOn(garminDay)} disabled={sendingGarmin}>
+              {sendingGarmin ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.moveConfirmText}>⌚ Invia a Garmin</Text>}
+            </Pressable>
+          </View>
         </View>
       )}
 
@@ -912,6 +972,16 @@ const styles = StyleSheet.create({
   garminText: { fontSize: 12, color: colors.textMuted, marginTop: 2, lineHeight: 16 },
   garminSend: { backgroundColor: '#007cc3', borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
   garminSendText: { color: '#fff', fontWeight: '700', fontSize: 12 },
+  garminAlt: { borderWidth: 1, borderColor: '#007cc3', borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: '#fff' },
+  garminAltText: { color: '#007cc3', fontWeight: '700', fontSize: 12 },
+  garminPicker: { marginTop: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: '#e8f4fb', borderWidth: 1, borderColor: '#b6dcf0' },
+  garminPickerTitle: { fontSize: 14, fontWeight: '800', color: '#00578a', marginBottom: spacing.sm },
+  garminDays: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: spacing.sm },
+  garminDay: { minWidth: 64, alignItems: 'center', paddingVertical: 6, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: '#b6dcf0', backgroundColor: '#fff' },
+  garminDayOn: { backgroundColor: '#007cc3', borderColor: '#007cc3' },
+  garminDayText: { fontSize: 13, fontWeight: '700', color: '#00578a', textTransform: 'capitalize' },
+  garminDayTextOn: { color: '#fff' },
+  garminDayHint: { fontSize: 10, color: colors.textMuted },
   fitButton: { alignSelf: 'flex-start', marginTop: spacing.sm, backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
   fitButtonText: { color: colors.textInverse, fontWeight: '700', fontSize: 12 },
   paragraph: { ...typography.body, marginTop: spacing.sm, lineHeight: 20 },
