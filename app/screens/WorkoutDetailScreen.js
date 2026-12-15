@@ -264,26 +264,21 @@ export default function WorkoutDetailScreen({ route, navigation }) {
       setMerging(false);
     }
   };
-  const mergeWith = (planned) => {
-    const label = new Date(`${planned.data}T12:00:00`).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' });
-    Alert.alert('Associa attività', `Unire questa attività a "${planned.titolo}" (${label})? L'allenamento programmato diventa svolto con i dati dell'attività${planned.data !== String(workout.data).slice(0, 10) ? ' e passa al giorno in cui l\'hai fatta' : ''}.`, [
-      { text: 'Annulla', style: 'cancel' },
-      {
-        text: 'Associa',
-        onPress: async () => {
-          setMerging(true);
-          try {
-            const { data } = await api.post(`/calendar/${workoutId}/associa`, { plannedId: planned.workout_id });
-            setMergeList(null);
-            navigation.replace('WorkoutDetail', { ...(route.params || {}), workoutId: data.workout_id });
-          } catch (e) {
-            Alert.alert('Errore', e?.response?.data?.message || 'Associazione non riuscita');
-          } finally {
-            setMerging(false);
-          }
-        },
-      },
-    ]);
+  // conferma dentro la pagina (i popup di conferma del browser non sempre compaiono nella app installata)
+  const [mergeTarget, setMergeTarget] = useState(null);
+  const confirmMerge = async () => {
+    if (!mergeTarget) return;
+    setMerging(true);
+    try {
+      const { data } = await api.post(`/calendar/${workoutId}/associa`, { plannedId: mergeTarget.workout_id });
+      setMergeList(null);
+      setMergeTarget(null);
+      navigation.replace('WorkoutDetail', { ...(route.params || {}), workoutId: data.workout_id });
+    } catch (e) {
+      Alert.alert('Errore', e?.response?.data?.message || 'Associazione non riuscita');
+    } finally {
+      setMerging(false);
+    }
   };
 
   // Spostamento a un altro giorno (anche dall'atleta, es. allenamento saltato da recuperare)
@@ -535,10 +530,11 @@ export default function WorkoutDetailScreen({ route, navigation }) {
                 <Text style={styles.stravaMetricValue}>{Number(workout.distance_km).toFixed(2)} km</Text>
               </View>
             )}
-            {!!(workout.durata_secondi || workout.durata_minuti) && (
+            {!!(workout.feedback?.durata_effettiva_minuti || workout.durata_secondi || workout.durata_minuti) && (
               <View style={styles.stravaMetricCard}>
                 <Text style={styles.stravaMetricLabel}>Tempo</Text>
-                <Text style={styles.stravaMetricValue}>{formatDuration(workout)}</Text>
+                {/* attivita' unita a un programmato: il tempo svolto e' nel feedback, la durata del workout e' quella pianificata */}
+                <Text style={styles.stravaMetricValue}>{importedOnly || !workout.feedback?.durata_effettiva_minuti ? formatDuration(workout) : formatDuration({ durata_minuti: workout.feedback.durata_effettiva_minuti })}</Text>
               </View>
             )}
             {!!workout.avg_hr && (
@@ -635,7 +631,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
               <Text style={styles.moveLabel}>Allenamenti programmati vicini (±3 giorni)</Text>
               {!mergeList.length && <Text style={styles.moveText}>Nessun allenamento programmato dello stesso tipo nei giorni vicini.</Text>}
               {mergeList.map((planned) => (
-                <Pressable key={planned.workout_id} style={styles.mergeRow} onPress={() => mergeWith(planned)} disabled={merging}>
+                <Pressable key={planned.workout_id} style={[styles.mergeRow, mergeTarget?.workout_id === planned.workout_id && styles.mergeRowOn]} onPress={() => setMergeTarget(planned)} disabled={merging}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.mergeTitle} numberOfLines={2}>{planned.titolo}</Text>
                     <Text style={[styles.mergeMeta, planned.stesso_giorno && { textTransform: 'none' }]}>
@@ -643,10 +639,22 @@ export default function WorkoutDetailScreen({ route, navigation }) {
                       {planned.stato === 'completato' ? ' · già segnato come fatto' : planned.stato === 'saltato' ? ' · segnato come saltato' : ''}
                     </Text>
                   </View>
-                  <Ionicons name="link" size={18} color={colors.primary} />
+                  <Ionicons name={mergeTarget?.workout_id === planned.workout_id ? 'radio-button-on' : 'radio-button-off'} size={20} color={colors.primary} />
                 </Pressable>
               ))}
-              <Pressable style={[styles.moveCancel, { marginTop: spacing.sm }]} onPress={() => setMergeList(null)}><Text style={styles.moveCancelText}>Chiudi</Text></Pressable>
+              {!!mergeTarget && (
+                <Text style={[styles.moveText, { marginTop: spacing.sm, marginBottom: 0 }]}>
+                  «{mergeTarget.titolo}» diventa svolto con i dati di questa attività{mergeTarget.data !== String(workout.data).slice(0, 10) ? ' e passa al giorno in cui l\'hai fatta' : ''}; l'attività separata viene tolta.
+                </Text>
+              )}
+              <View style={styles.moveActions}>
+                <Pressable style={styles.moveCancel} onPress={() => { setMergeList(null); setMergeTarget(null); }} disabled={merging}><Text style={styles.moveCancelText}>Chiudi</Text></Pressable>
+                {!!mergeList.length && (
+                  <Pressable style={[styles.moveConfirm, (!mergeTarget || merging) && { opacity: 0.5 }]} onPress={confirmMerge} disabled={!mergeTarget || merging}>
+                    {merging ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.moveConfirmText}>Associa</Text>}
+                  </Pressable>
+                )}
+              </View>
             </>
           )}
         </View>
@@ -979,6 +987,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   mergeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, marginTop: spacing.xs },
+  mergeRowOn: { borderColor: colors.primary, backgroundColor: colors.primaryLight },
   mergeTitle: { fontWeight: '700', color: colors.text, fontSize: 14 },
   mergeMeta: { fontSize: 12, color: colors.textMuted, marginTop: 2, textTransform: 'capitalize' },
   moveBox: { marginTop: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
