@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { db } from '../db.js';
 import { authenticate, roleCheck } from '../auth.js';
+import { insertExercise } from '../lib/exerciseCatalog.js';
 
 // Catalogo esercizi (tabella esercizifull): usato dagli editor, dalla libreria video e dalle schede.
 const app = new Hono();
@@ -50,12 +51,8 @@ app.post('/', roleCheck('personal_trainer'), async (c) => {
   const sql = db(c.env);
   const existing = await sql`SELECT esercizioid AS id, nomeesercizio AS nome FROM esercizifull WHERE LOWER(TRIM(nomeesercizio)) = LOWER(${name}) LIMIT 1`;
   if (existing[0]) return c.json({ ...existing[0], message: `"${existing[0].nome}" è già nel catalogo` }, 409);
-  const inserted = await sql`
-    INSERT INTO esercizifull (nomeesercizio)
-    VALUES (${name})
-    RETURNING esercizioid AS id, nomeesercizio AS nome
-  `;
-  return c.json(inserted[0], 201);
+  const inserted = await insertExercise(sql, name);
+  return c.json({ id: inserted.esercizioid, nome: inserted.nomeesercizio }, 201);
 });
 
 // PUT /exercises/:id { nome } - rinomina. Aggiorna anche gli esercizi con il vecchio nome nelle schede,

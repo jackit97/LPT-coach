@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { db } from '../db.js';
 import { authenticate, roleCheck } from '../auth.js';
+import { insertExercise } from '../lib/exerciseCatalog.js';
 
 const app = new Hono();
 app.use('*', authenticate());
@@ -27,8 +28,7 @@ async function resolveExercise(sql, esercizioId, esercizioNome) {
   if (!name) return null;
   const existing = await sql`SELECT esercizioid, nomeesercizio FROM esercizifull WHERE LOWER(TRIM(nomeesercizio)) = LOWER(${name}) LIMIT 1`;
   if (existing[0]) return existing[0];
-  const created = await sql`INSERT INTO esercizifull (nomeesercizio) VALUES (${name}) RETURNING esercizioid, nomeesercizio`;
-  return created[0];
+  return insertExercise(sql, name);
 }
 
 // POST /videos - coach adds a tutorial (external URL, e.g. YouTube/Vimeo/CDN link)

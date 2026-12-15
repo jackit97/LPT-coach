@@ -5,10 +5,11 @@ import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import MacroSummary, { MacroSplitBar } from '../components/MacroSummary';
 import { colors, spacing, radius, typography } from '../theme';
+import { openPrintView, closePrintView } from '../utils/printView';
+import { buildDietPrint } from '../utils/dietPdf';
 import { WEEK_DAYS, MEAL_TYPES, MEAL_ICONS, EMPTY_MACROS, addMacros, mealMacros, foodMacros, parseMealFoods, dayShort, toNumber } from '../utils/nutrition';
 
 const fmtDate = (value) => (value ? new Date(`${String(value).slice(0, 10)}T12:00:00`).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
-const escapeHtml = (text) => String(text ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 const todayDay = () => WEEK_DAYS[(new Date().getDay() + 6) % 7];
 
 export default function DietDetailScreen({ route, navigation }) {
@@ -33,7 +34,7 @@ export default function DietDetailScreen({ route, navigation }) {
     }
   }, [dietId]);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => { load(); return () => closePrintView(); }, [load]));
 
   const meals = useMemo(() => (diet?.pasti || []).map((pasto) => {
     const parsed = parseMealFoods(pasto);
@@ -53,26 +54,10 @@ export default function DietDetailScreen({ route, navigation }) {
   const plannedDays = WEEK_DAYS.filter((day) => meals.some((meal) => meal.giorno_settimana === day));
 
   const downloadPdf = () => {
-    if (typeof window === 'undefined' || !window.open) return Alert.alert('PDF', 'L\'esportazione PDF è disponibile dalla versione web.');
+    if (typeof document === 'undefined') return Alert.alert('PDF', 'L\'esportazione PDF è disponibile dalla versione web.');
     // il PDF si consegna all'atleta: rispetta la scelta sulle calorie anche se lo scarica il coach
-    const pdfKcal = !kcalHidden;
-    const sections = plannedDays.map((day) => {
-      const rows = meals.filter((meal) => meal.giorno_settimana === day)
-        .sort((a, b) => MEAL_TYPES.indexOf(a.tipopasto) - MEAL_TYPES.indexOf(b.tipopasto))
-        .map((meal) => {
-          const foods = meal.alimenti.length
-            ? `<ul>${meal.alimenti.map((item) => `<li>${escapeHtml(item.food.product_name)} — <b>${toNumber(item.grams)} g</b>${pdfKcal ? ` <small>(${Math.round(foodMacros(item).kcal)} kcal)</small>` : ''}</li>`).join('')}</ul>`
-            : '';
-          const totals = mealMacros(meal);
-          return `<tr><th>${escapeHtml(meal.tipopasto)}${meal.alimenti.length && pdfKcal ? `<br><small>${Math.round(totals.kcal)} kcal</small>` : ''}</th><td>${foods}${meal.manuale ? `<p>${escapeHtml(meal.manuale).replace(/\n/g, '<br>')}</p>` : ''}</td></tr>`;
-        }).join('');
-      const t = dayTotals[day];
-      return `<h2>${day}${hasStructured ? ` <small>${pdfKcal ? `${Math.round(t.kcal)} kcal · ` : ''}P ${Math.round(t.proteins)} g · C ${Math.round(t.carbs)} g · G ${Math.round(t.fat)} g</small>` : ''}</h2><table><tbody>${rows}</tbody></table>`;
-    }).join('');
-    const popup = window.open('', '_blank');
-    if (!popup) return Alert.alert('PDF', 'Consenti le finestre popup per creare il PDF.');
-    popup.document.write(`<html><head><title>${escapeHtml(diet.nome || 'Dieta')}</title><style>body{font-family:Arial;padding:24px;color:#18212b}h1{margin:0 0 4px;color:#0B3D91}h2{font-size:16px;margin:22px 0 6px;color:#0B3D91}h2 small{font-weight:normal;color:#64748b;font-size:12px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left;vertical-align:top}th{background:#eef1f6;width:130px}ul{margin:0;padding-left:18px}p{margin:6px 0 0;color:#475467}small{color:#64748b}.note{margin-top:8px;color:#475467}</style></head><body><h1>${escapeHtml(diet.nome || 'Dieta')}</h1><small>${fmtDate(diet.datainizio)} – ${fmtDate(diet.datafine)}${target?.kcal && pdfKcal ? ` · Obiettivo ${target.kcal} kcal/giorno` : ''}</small>${diet.notegenerali ? `<div class="note">${escapeHtml(diet.notegenerali).replace(/\n/g, '<br>')}</div>` : ''}${sections}</body></html>`);
-    popup.document.close(); popup.focus(); popup.print();
+    const doc = buildDietPrint({ diet, meals, plannedDays, dayTotals, target, showKcal: !kcalHidden, hasStructured });
+    openPrintView(doc);
   };
 
   const deleteDiet = () => {
