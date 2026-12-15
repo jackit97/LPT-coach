@@ -12,7 +12,7 @@ import { colors, spacing, radius, typography } from '../theme';
 import ExerciseSuggestions from '../components/ExerciseSuggestions';
 
 // Intervalli EMOM e recuperi tra i blocchi (secondi)
-const EMOM_EVERY = [30, 45, 60, 90, 120, 180];
+const EMOM_EVERY = [30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 420, 480, 540, 600];
 const BLOCK_REST = [0, 60, 90, 120, 180, 300];
 const fmtSec = (seconds) => (!seconds ? 'Nessuno' : seconds % 60 === 0 ? `${seconds / 60}'` : seconds > 60 ? `${Math.floor(seconds / 60)}'${seconds % 60}"` : `${seconds}"`);
 
@@ -193,6 +193,16 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
                 </Pressable>
               ))}
             </View>
+            {/* E2MOM, E3MOM...: il totale dovrebbe essere un multiplo dell'intervallo */}
+            {!!block.minuti && !!block.ogni && (block.minuti * 60) % block.ogni !== 0 && (() => {
+              const lower = Math.floor((block.minuti * 60) / block.ogni) * block.ogni / 60;
+              const upper = Math.ceil((block.minuti * 60) / block.ogni) * block.ogni / 60;
+              return (
+                <Text style={styles.typeHint}>
+                  Con un intervallo di {fmtSec(block.ogni)} su {block.minuti}' l'ultimo giro resta incompleto: conviene {lower >= 1 && Number.isInteger(lower) ? `${lower}' o ` : ''}{Number.isInteger(upper) ? `${upper}'` : 'un multiplo dell\'intervallo'}.
+                </Text>
+              );
+            })()}
             {block.esercizi.filter((exercise) => exercise.nome.trim()).length > 1 && (
               <Text style={styles.typeHint}>Gli esercizi si alternano: {fmtSec(block.ogni)} il primo, {fmtSec(block.ogni)} il secondo e così via.</Text>
             )}
