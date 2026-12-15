@@ -1,0 +1,100 @@
+import { isImportedOnly } from './trainingLoad.js';
+
+// Unione di un'attivita' importata (Strava, Garmin, file) con l'allenamento programmato dal coach.
+// L'allenamento programmato prende i dati dell'attivita' (diventa "completato", con distanza, FC, tracciato...)
+// e l'attivita' separata viene tolta. Usata dalla sincronizzazione Strava (in automatico) e
+// dal pulsante "Associa a un allenamento programmato" (a mano).
+
+const FAMILY = (tipo) => (['forza', 'funzionale'].includes(tipo) ? 'forza' : tipo || 'altro');
+const day = (value) => {
+  if (!value) return null;
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  return String(value).slice(0, 10);
+};
+
+// l'attivita' puo' andare su quel programmato? stessa famiglia; per l'endurance stesso sport se entrambi noti
+export function compatible(activity, planned) {
+  if (FAMILY(activity.tipo) !== FAMILY(planned.tipo)) return false;
+  if (FAMILY(planned.tipo) !== 'endurance') return true;
+  return !activity.sport || !planned.sport || activity.sport === planned.sport;
+}
+
+// allenamenti programmati a cui si puo' associare l'attivita': non svolti, senza altra attivita', giorni vicini
+export async function mergeCandidates(sql, activity, { days = 3 } = {}) {
+  const activityDay = day(activity.data);
+  const rows = await sql`
+    SELECT w.workout_id, to_char(w.data, 'YYYY-MM-DD') AS data, w.tipo, w.sport, w.titolo, w.stato,
+           w.durata_minuti, w.durata_secondi, w.endurance_session_id
+    FROM calendar_workouts w
+    WHERE w.utenteid = ${activity.utenteid} AND w.workout_id <> ${activity.workout_id}
+      AND w.external_provider IS NULL
+      AND w.tipo NOT IN ('riposo', 'dieta', 'scadenza_dieta', 'scheda', 'scadenza_scheda', 'pagamento')
+      AND w.data BETWEEN (${activityDay}::date - ${days}::int) AND (${activityDay}::date + ${days}::int)
+    ORDER BY ABS(w.data - ${activityDay}::date), w.workout_id
+  `;
+  return rows
+    .filter((row) => compatible(activity, row))
+    .map((row) => ({ ...row, stesso_giorno: row.data === activityDay }));
+}
+
+export async function mergeIntoPlanned(sql, activityId, plannedId) {
+  const activity = (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${activityId}`)[0];
+  const planned = (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${plannedId}`)[0];
+  if (!activity || !planned || activity.utenteid !== planned.utenteid) return { error: 'Allenamento non trovato', status: 404 };
+  if (!activity.external_provider || !isImportedOnly(activity)) return { error: 'Questa non è un\'attività importata da associare', status: 400 };
+  if (planned.external_provider) return { error: 'L\'allenamento programmato ha già un\'attività associata', status: 400 };
+  if (!compatible(activity, planned)) return { error: 'Tipo di allenamento diverso: non si possono associare', status: 400 };
+
+  const activityDay = day(activity.data);
+  // il programmato prende i dati dell'attivita' (e il giorno in cui e' stata fatta davvero)
+  const updated = await sql`
+    UPDATE calendar_workouts SET stato = 'completato', data = ${activityDay},
+      external_provider = ${activity.external_provider}, external_id = ${activity.external_id},
+      distance_km = ${activity.distance_km}, avg_hr = ${activity.avg_hr}, elev_gain_m = ${activity.elev_gain_m},
+      sport = COALESCE(sport, ${activity.sport}), updated_at = NOW()
+    WHERE workout_id = ${plannedId} AND external_provider IS NULL
+    RETURNING *
+  `;
+  if (!updated[0]) return { error: 'L\'allenamento programmato ha già un\'attività associata', status: 409 };
+  if (planned.endurance_session_id && day(planned.data) !== activityDay) {
+    await sql`UPDATE endurance_sessions SET "date" = ${activityDay}, updated_at = NOW() WHERE session_id = ${planned.endurance_session_id}`;
+  }
+  // nome e descrizione dell'attivita' (colonne della migrazione 20261126)
+  try {
+    await sql`
+      UPDATE calendar_workouts SET external_name = COALESCE(${activity.external_name || null}, ${activity.titolo}),
+        descrizione_attivita = ${activity.descrizione_attivita || null}
+      WHERE workout_id = ${plannedId}
+    `;
+  } catch { /* colonne assenti */ }
+
+  // feedback: quello dell'atleta sul programmato resta, si completano i dati con l'attivita'
+  const feedback = (await sql`SELECT * FROM workout_feedback WHERE workout_id = ${activityId} AND utenteid = ${activity.utenteid}`)[0];
+  const durationMinutes = feedback?.durata_effettiva_minuti || (activity.durata_secondi ? Math.round(activity.durata_secondi / 60) : activity.durata_minuti) || null;
+  await sql`
+    INSERT INTO workout_feedback (workout_id, utenteid, completato, rpe, durata_effettiva_minuti, note, updated_at)
+    VALUES (${plannedId}, ${activity.utenteid}, 1, ${feedback?.rpe || null}, ${durationMinutes}, ${feedback?.note || activity.descrizione || null}, NOW())
+    ON CONFLICT (workout_id, utenteid) DO UPDATE SET completato = 1,
+      rpe = COALESCE(workout_feedback.rpe, EXCLUDED.rpe),
+      durata_effettiva_minuti = COALESCE(EXCLUDED.durata_effettiva_minuti, workout_feedback.durata_effettiva_minuti),
+      note = COALESCE(workout_feedback.note, EXCLUDED.note), updated_at = NOW()
+  `;
+
+  // tracciato/grafici e conversazione col coach passano al programmato (se non ne ha gia')
+  try {
+    await sql`
+      UPDATE activity_streams SET workout_id = ${plannedId}
+      WHERE workout_id = ${activityId} AND NOT EXISTS (SELECT 1 FROM activity_streams WHERE workout_id = ${plannedId})
+    `;
+  } catch { /* tabella assente */ }
+  try {
+    await sql`
+      UPDATE workout_reports SET workout_id = ${plannedId}
+      WHERE workout_id = ${activityId} AND NOT EXISTS (SELECT 1 FROM workout_reports WHERE workout_id = ${plannedId})
+    `;
+  } catch { /* tabella assente */ }
+
+  // l'attivita' separata non serve piu' (feedback e resto vanno via in cascata)
+  await sql`DELETE FROM calendar_workouts WHERE workout_id = ${activityId}`;
+  return { workout: (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${plannedId}`)[0] };
+}

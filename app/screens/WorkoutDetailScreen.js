@@ -250,6 +250,42 @@ export default function WorkoutDetailScreen({ route, navigation }) {
     }
   };
 
+  // Attivita' importata (Strava/Garmin/file) da associare a mano all'allenamento programmato
+  const [mergeList, setMergeList] = useState(null); // null = chiuso, [] = nessun candidato
+  const [merging, setMerging] = useState(false);
+  const openMerge = async () => {
+    setMerging(true);
+    try {
+      const { data } = await api.get(`/calendar/${workoutId}/associabili`);
+      setMergeList(data || []);
+    } catch (e) {
+      Alert.alert('Errore', e?.response?.data?.message || 'Impossibile caricare gli allenamenti programmati');
+    } finally {
+      setMerging(false);
+    }
+  };
+  const mergeWith = (planned) => {
+    const label = new Date(`${planned.data}T12:00:00`).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' });
+    Alert.alert('Associa attività', `Unire questa attività a "${planned.titolo}" (${label})? L'allenamento programmato diventa svolto con i dati dell'attività${planned.data !== String(workout.data).slice(0, 10) ? ' e passa al giorno in cui l\'hai fatta' : ''}.`, [
+      { text: 'Annulla', style: 'cancel' },
+      {
+        text: 'Associa',
+        onPress: async () => {
+          setMerging(true);
+          try {
+            const { data } = await api.post(`/calendar/${workoutId}/associa`, { plannedId: planned.workout_id });
+            setMergeList(null);
+            navigation.replace('WorkoutDetail', { ...(route.params || {}), workoutId: data.workout_id });
+          } catch (e) {
+            Alert.alert('Errore', e?.response?.data?.message || 'Associazione non riuscita');
+          } finally {
+            setMerging(false);
+          }
+        },
+      },
+    ]);
+  };
+
   // Spostamento a un altro giorno (anche dall'atleta, es. allenamento saltato da recuperare)
   const [moveDate, setMoveDate] = useState(null);
   const [moving, setMoving] = useState(false);
@@ -421,6 +457,9 @@ export default function WorkoutDetailScreen({ route, navigation }) {
   const canMove = !workout.external_provider && workout.stato !== 'completato'
     && !['riposo', 'dieta', 'scadenza_dieta', 'scheda', 'scadenza_scheda', 'pagamento'].includes(workout.tipo);
   const skipped = workout.stato === 'saltato';
+  // attivita' importata senza nulla di programmato dietro (stessa regola del calcolo del carico)
+  const importedOnly = !!workout.external_provider && !workout.endurance_session_id && !workout.schedaid && !workout.plan_assignment_id
+    && (workout.rpe_pianificato === null || workout.rpe_pianificato === undefined) && !workout.funzionale_json && !workout.endurance;
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg }}>
@@ -578,6 +617,38 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         <View style={styles.section}>
           <Text style={typography.h3}>Descrizione</Text>
           <Text style={styles.paragraph}>{workout.descrizione}</Text>
+        </View>
+      )}
+
+      {importedOnly && (
+        <View style={styles.moveBox}>
+          {mergeList === null ? (
+            <>
+              <Text style={styles.moveText}>Attività importata{workout.external_provider === 'strava' ? ' da Strava' : workout.external_provider === 'garmin' ? ' da Garmin' : ''}. Se corrisponde a un allenamento programmato, associala: l'allenamento risulta svolto con questi dati.</Text>
+              <Pressable style={styles.moveButton} onPress={openMerge} disabled={merging}>
+                {merging ? <ActivityIndicator color={colors.primary} size="small" /> : <Ionicons name="link-outline" size={16} color={colors.primary} />}
+                <Text style={styles.moveButtonText}>Associa a un allenamento programmato</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Text style={styles.moveLabel}>Allenamenti programmati vicini (±3 giorni)</Text>
+              {!mergeList.length && <Text style={styles.moveText}>Nessun allenamento programmato dello stesso tipo nei giorni vicini.</Text>}
+              {mergeList.map((planned) => (
+                <Pressable key={planned.workout_id} style={styles.mergeRow} onPress={() => mergeWith(planned)} disabled={merging}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.mergeTitle} numberOfLines={2}>{planned.titolo}</Text>
+                    <Text style={[styles.mergeMeta, planned.stesso_giorno && { textTransform: 'none' }]}>
+                      {planned.stesso_giorno ? 'Stesso giorno' : new Date(`${planned.data}T12:00:00`).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' })}
+                      {planned.stato === 'completato' ? ' · già segnato come fatto' : planned.stato === 'saltato' ? ' · segnato come saltato' : ''}
+                    </Text>
+                  </View>
+                  <Ionicons name="link" size={18} color={colors.primary} />
+                </Pressable>
+              ))}
+              <Pressable style={[styles.moveCancel, { marginTop: spacing.sm }]} onPress={() => setMergeList(null)}><Text style={styles.moveCancelText}>Chiudi</Text></Pressable>
+            </>
+          )}
         </View>
       )}
 
@@ -907,6 +978,9 @@ export default function WorkoutDetailScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  mergeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, marginTop: spacing.xs },
+  mergeTitle: { fontWeight: '700', color: colors.text, fontSize: 14 },
+  mergeMeta: { fontSize: 12, color: colors.textMuted, marginTop: 2, textTransform: 'capitalize' },
   moveBox: { marginTop: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   moveBoxSkipped: { borderColor: '#F59E0B', backgroundColor: '#FFFBEB' },
   moveText: { fontSize: 13, color: colors.textMuted, marginBottom: spacing.sm, lineHeight: 18 },

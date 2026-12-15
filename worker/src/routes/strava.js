@@ -3,6 +3,8 @@ import { db } from '../db.js';
 import { sign, verify } from 'hono/jwt';
 import { authenticate } from '../auth.js';
 import { assertAccessToAthlete, resolveTargetUserId } from '../utils.js';
+import { mergeCandidates, mergeIntoPlanned } from '../lib/mergeActivity.js';
+import { isImportedOnly } from '../lib/trainingLoad.js';
 
 const app = new Hono();
 // Il callback OAuth arriva dalla pagina /strava-callback senza token: l'utente e' identificato dallo "state" firmato.
@@ -202,7 +204,15 @@ async function syncStravaActivities(sql, userId, accessToken, coachId, integrati
     `;
 
     let workoutId;
-    if (existingWk.length) {
+    let fresh = false;
+    if (existingWk.length && !isImportedOnly((await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${existingWk[0].workout_id}`)[0] || {})) {
+      // gia' unita a un allenamento del coach: si aggiornano solo i dati misurati (titolo, durata e piano restano)
+      await sql`
+        UPDATE calendar_workouts SET distance_km = ${distanceKm}, avg_hr = ${avgHr}, elev_gain_m = ${elevGainM}, updated_at = NOW()
+        WHERE workout_id = ${existingWk[0].workout_id}
+      `;
+      continue;
+    } else if (existingWk.length) {
       workoutId = existingWk[0].workout_id;
       await sql`
         UPDATE calendar_workouts
@@ -236,6 +246,7 @@ async function syncStravaActivities(sql, userId, accessToken, coachId, integrati
         RETURNING workout_id
       `;
       workoutId = inserted[0]?.workout_id;
+      fresh = true;
       importedCount++;
     }
 
@@ -251,6 +262,21 @@ async function syncStravaActivities(sql, userId, accessToken, coachId, integrati
           note = EXCLUDED.note,
           updated_at = NOW()
       `;
+    }
+
+    // nuova attivita': se nello stesso giorno c'e' l'allenamento programmato (stesso tipo e sport) si unisce a quello
+    if (workoutId && fresh) {
+      try {
+        const row = (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${workoutId}`)[0];
+        const candidates = (await mergeCandidates(sql, row, { days: 0 }))
+          .filter((planned) => planned.stato !== 'saltato')
+          // endurance: serve lo sport (una "Attivita'" generica non completa la corsa pianificata)
+          .filter((planned) => planned.tipo !== 'endurance' || (sportKey && (!planned.sport || planned.sport === sportKey)));
+        const target = candidates.find((planned) => planned.stato !== 'completato') || candidates[0];
+        if (target) await mergeIntoPlanned(sql, workoutId, target.workout_id);
+      } catch (error) {
+        console.error('Strava: unione con il programmato non riuscita', error?.message);
+      }
     }
   }
 

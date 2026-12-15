@@ -9,6 +9,7 @@ import { executionsFor, reportFor } from './reports.js';
 import { buildStrengthAnalysis, nameKey } from '../lib/strengthAnalysis.js';
 import { rescheduleOnGarmin } from '../lib/garminSync.js';
 import { normalizeBlocks, flattenBlocks } from '../lib/functional.js';
+import { mergeCandidates, mergeIntoPlanned } from '../lib/mergeActivity.js';
 
 // Superserie: lettera del gruppo (A, B, ...) condivisa dagli esercizi da eseguire di seguito
 // serie di riscaldamento in piu' (per Garmin): vero solo se impostato esplicitamente
@@ -1169,6 +1170,42 @@ app.put('/:id', roleCheck('personal_trainer'), async (c) => {
     return c.json({ ...updated[0], garmin });
   }
   return c.json(updated[0]);
+});
+
+// Attivita' importata (Strava, Garmin, file) e allenamento programmato: associazione manuale
+// quando l'unione automatica non e' avvenuta (giorno o sport diversi, attivita' generica...).
+async function loadActivityForMerge(c, sql, id) {
+  const user = c.get('user');
+  const workout = (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${id}`)[0];
+  if (!workout) return { error: 'Workout non trovato', status: 404 };
+  if (user.ruolo === 'cliente') {
+    if (workout.utenteid !== user.userId) return { error: 'Accesso negato', status: 403 };
+  } else {
+    const owned = await loadOwnedWorkout(sql, user, id);
+    if (owned.error) return owned;
+  }
+  return { workout };
+}
+
+// GET /calendar/:id/associabili — allenamenti programmati vicini (±3 giorni) a cui associare l'attivita'
+app.get('/:id{[0-9]+}/associabili', async (c) => {
+  const sql = db(c.env);
+  const loaded = await loadActivityForMerge(c, sql, Number(c.req.param('id')));
+  if (loaded.error) return c.json({ message: loaded.error }, loaded.status);
+  if (!loaded.workout.external_provider) return c.json([]);
+  return c.json(await mergeCandidates(sql, loaded.workout, { days: 3 }));
+});
+
+// POST /calendar/:id/associa { plannedId } — l'attivita' si unisce al programmato (che diventa completato)
+app.post('/:id{[0-9]+}/associa', async (c) => {
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const loaded = await loadActivityForMerge(c, sql, id);
+  if (loaded.error) return c.json({ message: loaded.error }, loaded.status);
+  const body = await c.req.json().catch(() => ({}));
+  const result = await mergeIntoPlanned(sql, id, Number(body.plannedId));
+  if (result.error) return c.json({ message: result.error }, result.status);
+  return c.json(result.workout);
 });
 
 // PUT /calendar/:id/sposta { data } — sposta un allenamento non ancora svolto a un altro giorno.
