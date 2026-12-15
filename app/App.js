@@ -80,6 +80,7 @@ import AthleteHomeScreen from './screens/AthleteHomeScreen';
 import CoachTipsScreen from './screens/CoachTipsScreen';
 import AnamnesisScreen from './screens/AnamnesisScreen';
 import InviteScreen from './screens/InviteScreen';
+import ResetPasswordScreen from './screens/ResetPasswordScreen';
 import ReportDetailScreen from './screens/ReportDetailScreen';
 import CheckDetailScreen from './screens/CheckDetailScreen';
 import NotificationsScreen from './screens/NotificationsScreen';
@@ -539,9 +540,21 @@ const initialInviteToken = () => {
   return match ? match[1] : null;
 };
 
+// token del link di recupero password (?reset=...)
+const initialResetToken = () => {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  const match = window.location.search.match(/[?&]reset=([a-f0-9]{64})/);
+  return match ? match[1] : null;
+};
+
 function RootNavigator() {
   const { user, loading, account } = useAuth();
   const [inviteToken, setInviteToken] = useState(initialInviteToken);
+  const [resetToken, setResetToken] = useState(initialResetToken);
+  const closeReset = useCallback(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) window.history.replaceState({}, document.title, window.location.pathname);
+    setResetToken(null);
+  }, []);
   const closeInvite = useCallback(() => {
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) window.history.replaceState({}, document.title, window.location.pathname);
     setInviteToken(null);
@@ -557,6 +570,8 @@ function RootNavigator() {
 
   // link di invito: pagina di attivazione (anche se sul dispositivo c'e' gia' un altro account aperto)
   if (inviteToken) return <InviteScreen token={inviteToken} onDone={closeInvite} />;
+  // link di recupero password ricevuto via email
+  if (resetToken) return <ResetPasswordScreen token={resetToken} onDone={closeReset} />;
 
   if (!user) {
     return (

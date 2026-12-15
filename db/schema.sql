@@ -899,3 +899,9 @@ END $$;
 ALTER TABLE lptapp.esercizischeda ADD COLUMN IF NOT EXISTS riscaldamento BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE lptapp.calendar_workout_exercises ADD COLUMN IF NOT EXISTS riscaldamento BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE lptapp.workouttemplateexercises ADD COLUMN IF NOT EXISTS riscaldamento BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Recupero password: link monouso via email (solo l'hash del token)
+ALTER TABLE lptapp.utenti ADD COLUMN IF NOT EXISTS reset_token_hash TEXT;
+ALTER TABLE lptapp.utenti ADD COLUMN IF NOT EXISTS reset_scadenza TIMESTAMP;
+ALTER TABLE lptapp.utenti ADD COLUMN IF NOT EXISTS reset_inviato_at TIMESTAMP;
+CREATE INDEX IF NOT EXISTS utenti_reset_token_idx ON lptapp.utenti (reset_token_hash) WHERE reset_token_hash IS NOT NULL;

@@ -173,6 +173,77 @@ app.post('/invite/accept', async (c) => {
   return c.json({ token, user: { id: invite.utenteid, nome, cognome, email: invite.email, ruolo: 'cliente' } });
 });
 
+// ---- Recupero password ----
+const RESET_MINUTES = 60;
+const genericResetMessage = 'Se l\'indirizzo è registrato su LPT Coach riceverai a breve un\'email con il link per scegliere una nuova password. Controlla anche lo spam.';
+
+const findResetUser = async (sql, token) => {
+  if (!/^[a-f0-9]{64}$/.test(String(token || ''))) return null;
+  const rows = await sql`
+    SELECT utenteid, nome, cognome, email, ruolo, reset_scadenza FROM utenti
+    WHERE reset_token_hash = ${await sha256(token)} LIMIT 1
+  `;
+  return rows[0] || null;
+};
+
+// POST /auth/forgot { email } — invia il link; la risposta e' sempre la stessa (non rivela se l'email esiste)
+app.post('/forgot', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const email = String(body.email || '').trim();
+  if (!email || !email.includes('@')) return c.json({ message: 'Scrivi l\'email del tuo account' }, 400);
+  if (!emailConfigured(c.env)) return c.json({ message: 'Il recupero via email non è disponibile al momento: chiedi al tuo coach di aiutarti.' }, 503);
+  const sql = db(c.env);
+  const rows = await sql`SELECT * FROM utenti WHERE LOWER(email) = LOWER(${email}) ORDER BY utenteid LIMIT 1`;
+  const user = rows[0];
+  // account non ancora attivato: serve il link di invito del coach, non il reset
+  // massimo una email ogni 2 minuti per account
+  if (user && !invitePending(user) && !(user.reset_inviato_at && Date.now() - new Date(user.reset_inviato_at).getTime() < 120000)) {
+    const { token, hash } = await newEmailToken();
+    await sql`
+      UPDATE utenti SET reset_token_hash = ${hash}, reset_scadenza = NOW() + (${RESET_MINUTES} || ' minutes')::interval, reset_inviato_at = NOW()
+      WHERE utenteid = ${user.utenteid}
+    `;
+    const link = `${appUrl(c.env)}/?reset=${token}`;
+    const text = `Ciao ${user.nome || ''},\nabbiamo ricevuto una richiesta per reimpostare la password del tuo account LPT Coach.\nApri il link e scegli una nuova password. Il link vale ${RESET_MINUTES} minuti e si può usare una sola volta.`;
+    await sendEmail(c.env, {
+      to: user.email,
+      subject: 'Reimposta la password - LPT Coach',
+      text: `${text}\n${link}`,
+      html: emailLayout({ title: 'Reimposta la password', text, buttonLabel: 'Scegli una nuova password', buttonUrl: link, footer: 'Se non hai chiesto tu di reimpostare la password puoi ignorare questa email: la password attuale resta valida.' }),
+    });
+  }
+  return c.json({ message: genericResetMessage });
+});
+
+// GET /auth/reset?token= — controlla il link prima di mostrare il form
+app.get('/reset', async (c) => {
+  const user = await findResetUser(db(c.env), c.req.query('token'));
+  if (!user || (user.reset_scadenza && new Date(user.reset_scadenza) < new Date())) {
+    return c.json({ message: 'Il link è scaduto o è già stato usato. Richiedine uno nuovo da "Password dimenticata?" nella pagina di accesso.' }, 410);
+  }
+  return c.json({ email: user.email, nome: user.nome });
+});
+
+// POST /auth/reset { token, password } — nuova password ed entra
+app.post('/reset', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const password = String(body.password || '');
+  if (password.length < 8) return c.json({ message: 'La password deve avere almeno 8 caratteri' }, 400);
+  const sql = db(c.env);
+  const user = await findResetUser(sql, body.token);
+  if (!user || (user.reset_scadenza && new Date(user.reset_scadenza) < new Date())) {
+    return c.json({ message: 'Il link è scaduto o è già stato usato. Richiedine uno nuovo da "Password dimenticata?" nella pagina di accesso.' }, 410);
+  }
+  // il link e' arrivato alla sua casella: l'email risulta anche verificata
+  await sql`
+    UPDATE utenti SET passwordhash = ${bcrypt.hashSync(password, 10)}, reset_token_hash = NULL, reset_scadenza = NULL,
+      email_verificata = TRUE, email_verificata_at = COALESCE(email_verificata_at, NOW())
+    WHERE utenteid = ${user.utenteid}
+  `;
+  const token = await signToken({ userId: user.utenteid, ruolo: user.ruolo }, c.env.JWT_SECRET || 'dev-secret');
+  return c.json({ token, user: { id: user.utenteid, nome: user.nome, cognome: user.cognome || null, email: user.email, ruolo: user.ruolo } });
+});
+
 app.post('/logout', (c) => c.json({ message: 'Logged out (client should discard token)' }));
 
 export default app;

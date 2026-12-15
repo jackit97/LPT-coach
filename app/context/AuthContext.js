@@ -90,6 +90,15 @@ export function AuthProvider({ children }) {
     return data.user;
   }, []);
 
+  // nuova password dal link ricevuto via email: entra subito
+  const resetPassword = useCallback(async (token, password) => {
+    const { data } = await api.post('/auth/reset', { token, password });
+    await AsyncStorage.setItem(TOKEN_KEY, data.token);
+    await AsyncStorage.setItem(USER_KEY, JSON.stringify(data.user));
+    setUser(data.user);
+    return data.user;
+  }, []);
+
   const logout = useCallback(async () => {
     await AsyncStorage.removeItem(TOKEN_KEY);
     await AsyncStorage.removeItem(USER_KEY);
@@ -103,10 +112,10 @@ export function AuthProvider({ children }) {
   }, []);
 
   const value = useMemo(() => ({
-    user, loading, login, register, acceptInvite, logout, isCoach: user?.ruolo === 'personal_trainer',
+    user, loading, login, register, acceptInvite, resetPassword, logout, isCoach: user?.ruolo === 'personal_trainer',
     isDeveloper: user?.ruolo === 'developer',
     enduranceEnabled, setEnduranceEnabled, dietEnabled, strengthEnabled, progressEnabled, profileComplete, refreshAccountStatus, account, setAccount,
-  }), [user, loading, login, register, acceptInvite, logout, enduranceEnabled, dietEnabled, strengthEnabled, progressEnabled, profileComplete, refreshAccountStatus, account]);
+  }), [user, loading, login, register, acceptInvite, resetPassword, logout, enduranceEnabled, dietEnabled, strengthEnabled, progressEnabled, profileComplete, refreshAccountStatus, account]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
