@@ -5,7 +5,8 @@ import api from '../api/client';
 import { colors, radius, spacing } from '../theme';
 
 // Storico dei carichi di un esercizio nelle sedute precedenti dell'atleta:
-// serie fatte (rip × kg), carico massimo e confronto con la seduta prima (meglio / uguale / meno).
+// serie fatte (rip × kg), carico massimo, confronto con la seduta prima (meglio / uguale / meno)
+// e la nota scritta dall'atleta in quella seduta (perche' ha caricato meno, sensazioni...).
 // Lo vedono l'atleta mentre scrive i pesi e il coach (dettaglio e creazione della nuova scheda).
 
 const fmtDay = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' });
@@ -78,6 +79,12 @@ export default function ExerciseHistory({ athleteId, nome, before, excludeWorkou
                       Da programma: {[session.pianificato.serie && `${session.pianificato.serie} serie`, session.pianificato.ripetizioni && `${session.pianificato.ripetizioni} rip`, session.pianificato.carico].filter(Boolean).join(' · ') || '—'}
                     </Text>
                   )}
+                  {!!session.nota && (
+                    <View style={styles.noteRow}>
+                      <Ionicons name="chatbubble-ellipses-outline" size={13} color={colors.textMuted} style={{ marginTop: 2 }} />
+                      <Text style={styles.note}>{session.nota}</Text>
+                    </View>
+                  )}
                   {(session.top_kg !== null || session.volume > 0) && (
                     <Text style={styles.meta}>
                       {session.top_kg !== null ? `max ${fmtKg(session.top_kg)}` : ''}
@@ -104,5 +111,7 @@ const styles = StyleSheet.create({
   trend: { fontSize: 12, fontWeight: '800' },
   sets: { fontSize: 13, color: colors.text, marginTop: 2 },
   planned: { fontSize: 12, color: colors.textMuted, fontStyle: 'italic', marginTop: 2 },
+  noteRow: { flexDirection: 'row', gap: 5, marginTop: 3 },
+  note: { flex: 1, fontSize: 12, color: colors.text, fontStyle: 'italic', lineHeight: 17 },
   meta: { fontSize: 11, color: colors.textMuted, marginTop: 1 },
 });

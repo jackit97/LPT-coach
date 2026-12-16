@@ -910,14 +910,14 @@ app.get('/exercise-history', async (c) => {
   const before = /^\d{4}-\d{2}-\d{2}$/.test(beforeParam) ? beforeParam : addDaysIso(todayIso(), 1);
   const exclude = Number(c.req.query('exclude')) || 0;
   const rows = await sql`
-    SELECT x.exercise_id, x.serie, x.ripetizioni, x.carico, x.serie_eseguite_json, w.workout_id, w.titolo, w.stato,
+    SELECT x.exercise_id, x.serie, x.ripetizioni, x.carico, x.serie_eseguite_json, to_jsonb(x)->>'note_atleta' AS note_atleta, w.workout_id, w.titolo, w.stato,
            to_char(w.data, 'YYYY-MM-DD') AS data
     FROM calendar_workout_exercises x
     JOIN calendar_workouts w ON w.workout_id = x.workout_id
     WHERE w.utenteid = ${utenteId} AND w.workout_id <> ${exclude}
       AND w.data < ${before} AND w.data >= ${addDaysIso(before, -365)}
       AND w.tipo IN ('forza', 'funzionale')
-      AND (w.stato = 'completato' OR x.serie_eseguite_json IS NOT NULL)
+      AND (w.stato = 'completato' OR x.serie_eseguite_json IS NOT NULL OR NULLIF(TRIM(to_jsonb(x)->>'note_atleta'), '') IS NOT NULL)
       AND LOWER(REGEXP_REPLACE(TRIM(x.nome), '\\s+', ' ', 'g')) = ${key}
     ORDER BY w.data DESC, x.exercise_id
     LIMIT 12
@@ -941,6 +941,7 @@ app.get('/exercise-history', async (c) => {
       top_kg: kgs.length ? Math.max(...kgs) : toNumber(row.carico),
       volume: Math.round(volume),
       da_programma: !sets.length,
+      nota: String(row.note_atleta || '').trim() || null,
     });
     if (sessions.length >= 6) break;
   }
@@ -1193,7 +1194,7 @@ app.get('/:id{[0-9]+}/associabili', async (c) => {
   const loaded = await loadActivityForMerge(c, sql, Number(c.req.param('id')));
   if (loaded.error) return c.json({ message: loaded.error }, loaded.status);
   if (!loaded.workout.external_provider) return c.json([]);
-  return c.json(await mergeCandidates(sql, loaded.workout, { days: 3 }));
+  return c.json(await mergeCandidates(sql, loaded.workout, { days: 3, manual: true }));
 });
 
 // POST /calendar/:id/associa { plannedId } — l'attivita' si unisce al programmato (che diventa completato)
@@ -1203,7 +1204,7 @@ app.post('/:id{[0-9]+}/associa', async (c) => {
   const loaded = await loadActivityForMerge(c, sql, id);
   if (loaded.error) return c.json({ message: loaded.error }, loaded.status);
   const body = await c.req.json().catch(() => ({}));
-  const result = await mergeIntoPlanned(sql, id, Number(body.plannedId));
+  const result = await mergeIntoPlanned(sql, id, Number(body.plannedId), { manual: true });
   if (result.error) return c.json({ message: result.error }, result.status);
   return c.json(result.workout);
 });

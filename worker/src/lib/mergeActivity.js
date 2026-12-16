@@ -12,15 +12,21 @@ const day = (value) => {
   return String(value).slice(0, 10);
 };
 
-// l'attivita' puo' andare su quel programmato? stessa famiglia; per l'endurance stesso sport se entrambi noti
-export function compatible(activity, planned) {
+// l'attivita' puo' andare su quel programmato? stessa famiglia; per l'endurance stesso sport se entrambi noti.
+// A mano (manual) decide chi associa: si blocca solo l'endurance con due sport noti e diversi (corsa su bici...),
+// cosi' un HIIT/Workout dall'orologio si puo' unire all'Hyrox o al funzionale programmato.
+export function compatible(activity, planned, { manual = false } = {}) {
+  if (manual) {
+    const bothEndurance = FAMILY(activity.tipo) === 'endurance' && FAMILY(planned.tipo) === 'endurance';
+    return !bothEndurance || !activity.sport || !planned.sport || activity.sport === planned.sport;
+  }
   if (FAMILY(activity.tipo) !== FAMILY(planned.tipo)) return false;
   if (FAMILY(planned.tipo) !== 'endurance') return true;
   return !activity.sport || !planned.sport || activity.sport === planned.sport;
 }
 
 // allenamenti programmati a cui si puo' associare l'attivita': non svolti, senza altra attivita', giorni vicini
-export async function mergeCandidates(sql, activity, { days = 3 } = {}) {
+export async function mergeCandidates(sql, activity, { days = 3, manual = false } = {}) {
   const activityDay = day(activity.data);
   const rows = await sql`
     SELECT w.workout_id, to_char(w.data, 'YYYY-MM-DD') AS data, w.tipo, w.sport, w.titolo, w.stato,
@@ -32,18 +38,21 @@ export async function mergeCandidates(sql, activity, { days = 3 } = {}) {
       AND w.data BETWEEN (${activityDay}::date - ${days}::int) AND (${activityDay}::date + ${days}::int)
     ORDER BY ABS(w.data - ${activityDay}::date), w.workout_id
   `;
+  const distance = (row) => Math.abs(new Date(`${row.data}T12:00:00Z`) - new Date(`${activityDay}T12:00:00Z`));
   return rows
-    .filter((row) => compatible(activity, row))
-    .map((row) => ({ ...row, stesso_giorno: row.data === activityDay }));
+    .filter((row) => compatible(activity, row, { manual }))
+    .map((row) => ({ ...row, stesso_giorno: row.data === activityDay, stesso_tipo: compatible(activity, row) }))
+    // a parita' di giorno prima quelli dello stesso tipo
+    .sort((a, b) => distance(a) - distance(b) || Number(b.stesso_tipo) - Number(a.stesso_tipo));
 }
 
-export async function mergeIntoPlanned(sql, activityId, plannedId) {
+export async function mergeIntoPlanned(sql, activityId, plannedId, { manual = false } = {}) {
   const activity = (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${activityId}`)[0];
   const planned = (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${plannedId}`)[0];
   if (!activity || !planned || activity.utenteid !== planned.utenteid) return { error: 'Allenamento non trovato', status: 404 };
   if (!activity.external_provider || !isImportedOnly(activity)) return { error: 'Questa non è un\'attività importata da associare', status: 400 };
   if (planned.external_provider) return { error: 'L\'allenamento programmato ha già un\'attività associata', status: 400 };
-  if (!compatible(activity, planned)) return { error: 'Tipo di allenamento diverso: non si possono associare', status: 400 };
+  if (!compatible(activity, planned, { manual })) return { error: 'Tipo di allenamento diverso: non si possono associare', status: 400 };
 
   const activityDay = day(activity.data);
   // il programmato prende i dati dell'attivita' (e il giorno in cui e' stata fatta davvero)

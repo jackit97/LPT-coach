@@ -98,6 +98,12 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
     setSetsError(null);
     try {
       const { data } = await api.put(`/calendar/exercises/${id}/sets`, { serie: sets.map((set) => ({ reps: set.reps, kg: set.kg })) });
+      // la nota della seduta (perche' meno carico, sensazioni...) si salva insieme alle serie
+      if (!isCoach && note.trim() !== String(exercise.note_atleta || '').trim()) {
+        const noteRes = await api.put('/calendar/exercise-notes', { source, id, note });
+        setSaved(true);
+        onSaved?.(id, noteRes.data.note_atleta, noteRes.data.note_atleta_at);
+      }
       setSetsSaved(true);
       onSetsSaved?.(id, data.serie_eseguite_json);
     } catch (e) {
@@ -227,6 +233,26 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
                   <Pressable onPress={addSet} style={styles.addSet}><Ionicons name="add" size={16} color={colors.primary} /><Text style={styles.addSetText}>Aggiungi serie</Text></Pressable>
                   {volume > 0 && <Text style={styles.volumeText}>Volume {Math.round(volume).toLocaleString('it-IT')} kg</Text>}
                 </View>
+                {isCoach ? (
+                  !!exercise.note_atleta && (
+                    <View style={styles.setNoteBox}>
+                      <Text style={styles.setNoteLabel}>Nota dell'atleta</Text>
+                      <Text style={styles.body}>{exercise.note_atleta}</Text>
+                    </View>
+                  )
+                ) : (
+                  <>
+                    <Text style={styles.setNoteLabel}>Note su questa seduta</Text>
+                    <Text style={styles.setNoteHelp}>Perché hai caricato di più o di meno, sensazioni, dolori: le ritrovi nello storico carichi la prossima volta.</Text>
+                    <TextInput
+                      value={note}
+                      onChangeText={(value) => { setNote(value); setSaved(false); setSetsSaved(false); }}
+                      style={[styles.input, { minHeight: 60 }]}
+                      multiline
+                      accessibilityLabel="Note su questa seduta"
+                    />
+                  </>
+                )}
                 <Pressable style={[styles.saveBtn, (savingSets || setsSaved) && { opacity: 0.7 }]} onPress={saveSets} disabled={savingSets}>
                   {savingSets ? <ActivityIndicator color="#fff" /> : (
                     <>
@@ -318,8 +344,8 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
               </>
             ))}
 
-            <Text style={styles.section}>{isCoach ? 'Note dell\'atleta' : 'Le mie note'}</Text>
-            {isCoach ? (
+            {!trackSets && <Text style={styles.section}>{isCoach ? 'Note dell\'atleta' : 'Le mie note'}</Text>}
+            {trackSets ? null : isCoach ? (
               <Text style={exercise.note_atleta ? styles.body : styles.muted}>{exercise.note_atleta || 'L\'atleta non ha ancora scritto note su questo esercizio.'}</Text>
             ) : (
               <>
@@ -365,6 +391,9 @@ const styles = StyleSheet.create({
   playCircle: { width: 60, height: 60, borderRadius: 30, backgroundColor: 'rgba(220,38,38,0.95)', alignItems: 'center', justifyContent: 'center' },
   posterText: { color: '#fff', fontWeight: '800', marginTop: spacing.sm },
   input: { minHeight: 90, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, backgroundColor: colors.surfaceAlt, textAlignVertical: 'top', fontSize: 15 },
+  setNoteBox: { marginTop: spacing.sm, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border },
+  setNoteLabel: { fontSize: 12, fontWeight: '800', color: colors.text, marginTop: spacing.md, marginBottom: 2 },
+  setNoteHelp: { fontSize: 12, color: colors.textMuted, marginBottom: spacing.xs },
   saveBtn: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.md, marginTop: spacing.sm },
   saveText: { color: '#fff', fontWeight: '800' },
   error: { color: colors.danger, marginTop: spacing.xs, fontWeight: '700' },

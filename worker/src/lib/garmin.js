@@ -570,7 +570,7 @@ export async function payloadHash(payload, date) {
 export function activityFromSummary(summary, sportKey) {
   const raw = String(summary.activityType || '');
   const key = sportKey(raw);
-  const strength = !key && /training|strength|weight|crossfit|hiit|fitness_equipment|cardio/i.test(raw);
+  const strength = !key && /training|strength|weight|crossfit|hiit|hyrox|fitness_equipment|cardio/i.test(raw);
   const label = key ? { corsa: 'Corsa', ciclismo: 'Bici', nuoto: 'Nuoto' }[key] : strength ? 'Allenamento' : 'Attività';
   const meters = Number(summary.distanceInMeters) || 0;
   return {

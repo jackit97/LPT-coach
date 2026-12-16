@@ -147,7 +147,7 @@ async function syncStravaActivities(sql, userId, accessToken, coachId, integrati
     else if (/ride|bike|cycling/i.test(sport)) sportEmoji = '🚴';
     else if (/swim/i.test(sport)) sportEmoji = '🏊';
     else if (/walk|hike/i.test(sport)) sportEmoji = '🥾';
-    else if (/weight|crossfit|gym/i.test(sport)) sportEmoji = '🏋️';
+    else if (/weight|crossfit|gym|highintensity|hiit|hyrox|^workout$|training/i.test(sport)) sportEmoji = '🏋️';
 
     let paceStr = '';
     if (/run|walk|hike/i.test(sport) && distanceKm > 0 && durationSeconds > 0) {
@@ -172,7 +172,8 @@ async function syncStravaActivities(sql, userId, accessToken, coachId, integrati
     ].filter(Boolean).join(' · ');
 
     const description = `${sportEmoji} ${act.name || sport}\n${details}\nImportato automaticamente da Strava`;
-    const workoutType = /weight|crossfit|gym/i.test(sport) ? 'forza' : 'endurance';
+    // HighIntensityIntervalTraining, Workout, WeightTraining, Crossfit: allenamenti di forza/funzionali, non endurance
+    const workoutType = /weight|crossfit|gym|highintensity|hiit|hyrox|^workout$|training/i.test(sport) ? 'forza' : 'endurance';
     const sportKey = /run|walk|hike/i.test(sport) ? 'corsa' : /ride|bike|cycl/i.test(sport) ? 'ciclismo' : /swim/i.test(sport) ? 'nuoto' : null;
 
     // 1. Upsert into endurance_activities
@@ -224,6 +225,7 @@ async function syncStravaActivities(sql, userId, accessToken, coachId, integrati
             avg_hr = ${avgHr},
             elev_gain_m = ${elevGainM},
             sport = ${sportKey},
+            tipo = ${workoutType},
             updated_at = NOW()
         WHERE workout_id = ${workoutId}
       `;

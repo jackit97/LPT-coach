@@ -17,7 +17,7 @@ export function sportKey(raw) {
   return null;
 }
 
-const STRENGTH = /training|strength|weight|crossfit|hiit|fitness_equipment|cardio/i;
+const STRENGTH = /training|strength|weight|crossfit|hiit|hyrox|fitness_equipment|cardio/i;
 
 function haversine(a, b) {
   const R = 6371000;
