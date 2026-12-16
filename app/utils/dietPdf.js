@@ -1,12 +1,14 @@
 // Documento stampabile della dieta (anteprima in-app -> "Salva PDF").
-import { MEAL_TYPES, MEAL_ICONS, foodMacros, mealMacros, toNumber } from './nutrition';
+import { MEAL_TYPES, MEAL_COLORS, foodMacros, mealMacros, toNumber } from './nutrition';
+import { MEAL_ICON_PATHS } from './mealIconPaths';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 const multiline = (text) => esc(text).replace(/\n/g, '<br>');
 const r = (value) => Math.round(value || 0);
 const fmtDate = (value) => (value ? new Date(`${String(value).slice(0, 10)}T12:00:00`).toLocaleDateString('it-IT', { day: '2-digit', month: 'long', year: 'numeric' }) : '—');
 const DAY_LABELS = { Lunedi: 'Lunedì', Martedi: 'Martedì', Mercoledi: 'Mercoledì', Giovedi: 'Giovedì', Venerdi: 'Venerdì', Sabato: 'Sabato', Domenica: 'Domenica' };
-const MEAL_COLORS = { Colazione: '#F59E0B', Spuntino: '#16A34A', Pranzo: '#2563EB', Merenda: '#9333EA', Cena: '#DB2777', 'Pre-nanna': '#475467' };
+// icona a linea del pasto, nel colore del pasto
+const mealIco = (type) => `<span class="meal-ico"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="${MEAL_ICON_PATHS[type] || MEAL_ICON_PATHS.Cena}"/></svg></span>`;
 
 // barra P/C/G in proporzione alle calorie di ciascun macro
 function macroBar(m) {
@@ -52,9 +54,9 @@ export function buildDietPrint({ diet, meals, plannedDays, dayTotals, target, sh
           <tr><td class="f-name">${esc(item.food.product_name)}</td><td class="f-g">${toNumber(item.grams)} g</td>${showKcal ? `<td class="f-k">${r(foodMacros(item).kcal)} kcal</td>` : ''}</tr>`).join('')}
         </tbody></table>` : '';
       return `
-        <div class="meal" style="--mc:${color}">
+        <div class="meal" style="--mc:${color};--mcb:${color}1F">
           <div class="meal-head">
-            <span class="meal-ico">${MEAL_ICONS[meal.tipopasto] || '🍽'}</span>
+            ${mealIco(meal.tipopasto)}
             <span class="meal-name">${esc(meal.tipopasto)}</span>
             ${meal.alimenti.length ? `<span class="meal-tot">${showKcal ? `<b>${r(totals.kcal)} kcal</b> · ` : ''}P ${r(totals.proteins)} · C ${r(totals.carbs)} · G ${r(totals.fat)}</span>` : ''}
           </div>
@@ -131,7 +133,8 @@ export function buildDietPrint({ diet, meals, plannedDays, dayTotals, target, sh
 .pv-page .b-p{background:var(--p)} .pv-page .b-c{background:var(--c)} .pv-page .b-f{background:var(--f)}
 .pv-page .meal{margin-top:12px;border:1px solid #E2E6ED;border-left:5px solid var(--mc);border-radius:10px;padding:10px 14px;break-inside:avoid}
 .pv-page .meal-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.pv-page .meal-ico{font-size:18px}
+.pv-page .meal-ico{width:30px;height:30px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--mc);background:var(--mcb);flex:none}
+.pv-page .meal-ico svg{display:block}
 .pv-page .meal-name{font-size:15px;font-weight:800;color:var(--mc);text-transform:uppercase;letter-spacing:.6px}
 .pv-page .meal-tot{margin-left:auto;font-size:12px;color:#667085}
 .pv-page .meal-tot b{color:#101828}

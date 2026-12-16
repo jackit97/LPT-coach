@@ -4,9 +4,10 @@ import api from '../api/client';
 import DateField from '../components/DateField';
 import MacroSummary, { MacroSplitBar } from '../components/MacroSummary';
 import { useAthlete } from '../context/AthleteContext';
+import MealIcon from '../components/MealIcon';
 import { colors, spacing, radius, typography } from '../theme';
 import {
-  WEEK_DAYS, MEAL_TYPES, MEAL_ICONS, EMPTY_MACROS, QUICK_GRAMS, ACTIVITY_LEVELS, GOALS,
+  WEEK_DAYS, MEAL_TYPES, EMPTY_MACROS, QUICK_GRAMS, ACTIVITY_LEVELS, GOALS,
   toNumber, foodMacros, addMacros, mealMacros, parseMealFoods, mealDescription, compactFood,
   computeNeeds, macroTargets, ageFromBirthDate, dayShort,
 } from '../utils/nutrition';
@@ -193,7 +194,7 @@ export default function DietEditorScreen({ route, navigation }) {
     return (
       <View key={meal.key} style={styles.mealCard}>
         <View style={styles.mealHeader}>
-          <Text style={styles.mealIcon}>{MEAL_ICONS[meal.tipopasto] || '🍽'}</Text>
+          <MealIcon type={meal.tipopasto} size={30} />
           <Text style={styles.mealTitle}>{meal.tipopasto}</Text>
           <Text style={styles.mealKcal}>{Math.round(totals.kcal)} kcal</Text>
           <Pressable onPress={() => removeMeal(meal.key)} hitSlop={6}><Text style={styles.removeIcon}>🗑</Text></Pressable>
@@ -397,8 +398,9 @@ export default function DietEditorScreen({ route, navigation }) {
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Aggiungi pasto · {activeDay}</Text>
             {MEAL_TYPES.map((type) => (
-              <Pressable key={type} style={styles.modalOption} onPress={() => addMeal(type)}>
-                <Text style={styles.modalOptionText}>{MEAL_ICONS[type]}  {type}</Text>
+              <Pressable key={type} style={[styles.modalOption, { flexDirection: 'row', alignItems: 'center', gap: spacing.sm }]} onPress={() => addMeal(type)}>
+                <MealIcon type={type} size={28} />
+                <Text style={styles.modalOptionText}>{type}</Text>
               </Pressable>
             ))}
           </View>

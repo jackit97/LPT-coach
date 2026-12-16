@@ -3,11 +3,12 @@ import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Pressable, Alert
 import { useFocusEffect } from '@react-navigation/native';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import MealIcon from '../components/MealIcon';
 import MacroSummary, { MacroSplitBar } from '../components/MacroSummary';
 import { colors, spacing, radius, typography } from '../theme';
 import { openPrintView, closePrintView } from '../utils/printView';
 import { buildDietPrint } from '../utils/dietPdf';
-import { WEEK_DAYS, MEAL_TYPES, MEAL_ICONS, EMPTY_MACROS, addMacros, mealMacros, foodMacros, parseMealFoods, dayShort, toNumber } from '../utils/nutrition';
+import { WEEK_DAYS, MEAL_TYPES, MEAL_COLORS, EMPTY_MACROS, addMacros, mealMacros, foodMacros, parseMealFoods, dayShort, toNumber } from '../utils/nutrition';
 
 const fmtDate = (value) => (value ? new Date(`${String(value).slice(0, 10)}T12:00:00`).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 const todayDay = () => WEEK_DAYS[(new Date().getDay() + 6) % 7];
@@ -108,24 +109,32 @@ export default function DietDetailScreen({ route, navigation }) {
           </>
         )}
 
-        {dayMeals.map((meal) => {
+        {/* schema della giornata: un'icona per pasto unita da una linea sottile */}
+        {dayMeals.map((meal, index) => {
           const totals = mealMacros(meal);
+          const color = MEAL_COLORS[meal.tipopasto] || colors.primary;
+          const last = index === dayMeals.length - 1;
           return (
-            <View key={meal.pastoid} style={styles.mealCard}>
-              <View style={styles.mealHeader}>
-                <Text style={styles.mealIcon}>{MEAL_ICONS[meal.tipopasto] || '🍽'}</Text>
-                <Text style={styles.mealTitle}>{meal.tipopasto}</Text>
-                {meal.alimenti.length > 0 && showKcal && <Text style={styles.mealKcal}>{Math.round(totals.kcal)} kcal</Text>}
+            <View key={meal.pastoid} style={styles.mealRow}>
+              <View style={styles.timeline}>
+                <MealIcon type={meal.tipopasto} size={36} />
+                {!last && <View style={styles.timelineLine} />}
               </View>
-              {meal.alimenti.map((item, index) => (
-                <View key={index} style={styles.foodRow}>
-                  <Text style={styles.foodName} numberOfLines={2}>{item.food.product_name}</Text>
-                  <Text style={styles.foodGrams}>{toNumber(item.grams)} g</Text>
-                  {showKcal && <Text style={styles.foodKcal}>{Math.round(foodMacros(item).kcal)} kcal</Text>}
+              <View style={[styles.mealCard, { borderLeftColor: color }]}>
+                <View style={styles.mealHeader}>
+                  <Text style={[styles.mealTitle, { color }]}>{meal.tipopasto}</Text>
+                  {meal.alimenti.length > 0 && showKcal && <Text style={styles.mealKcal}>{Math.round(totals.kcal)} kcal</Text>}
                 </View>
-              ))}
-              {!!meal.manuale && <Text style={styles.mealNote}>{meal.manuale}</Text>}
-              {meal.alimenti.length > 0 && <Text style={styles.mealMacros}>P {Math.round(totals.proteins)} g · C {Math.round(totals.carbs)} g · G {Math.round(totals.fat)} g</Text>}
+                {meal.alimenti.map((item, foodIndex) => (
+                  <View key={foodIndex} style={styles.foodRow}>
+                    <Text style={styles.foodName} numberOfLines={2}>{item.food.product_name}</Text>
+                    <Text style={styles.foodGrams}>{toNumber(item.grams)} g</Text>
+                    {showKcal && <Text style={styles.foodKcal}>{Math.round(foodMacros(item).kcal)} kcal</Text>}
+                  </View>
+                ))}
+                {!!meal.manuale && <Text style={styles.mealNote}>{meal.manuale}</Text>}
+                {meal.alimenti.length > 0 && <Text style={styles.mealMacros}>P {Math.round(totals.proteins)} g · C {Math.round(totals.carbs)} g · G {Math.round(totals.fat)} g</Text>}
+              </View>
             </View>
           );
         })}
@@ -158,10 +167,12 @@ const styles = StyleSheet.create({
   dayTabName: { fontSize: 12, fontWeight: '800', color: colors.text },
   dayTabNameActive: { color: '#fff' },
   dayTabKcal: { fontSize: 10, fontWeight: '700', color: colors.textMuted, marginTop: 2 },
-  mealCard: { marginTop: spacing.md, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 4, borderLeftColor: '#DB2777', borderRadius: radius.md, padding: spacing.sm },
-  mealHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: 4 },
-  mealIcon: { fontSize: 18 },
-  mealTitle: { flex: 1, fontSize: 15, fontWeight: '800', color: colors.text },
+  mealRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
+  timeline: { width: 36, alignItems: 'center' },
+  timelineLine: { flex: 1, width: 2, backgroundColor: colors.border, marginTop: 4, marginBottom: -spacing.md, borderRadius: 1 },
+  mealCard: { flex: 1, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 4, borderRadius: radius.md, padding: spacing.sm },
+  mealHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: 4, minHeight: 22 },
+  mealTitle: { flex: 1, fontSize: 14, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.6 },
   mealKcal: { fontSize: 14, fontWeight: '800', color: colors.primary },
   foodRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 5, borderTopWidth: 1, borderTopColor: '#f1f3f7' },
   foodName: { flex: 1, fontSize: 13, color: colors.text, fontWeight: '600' },

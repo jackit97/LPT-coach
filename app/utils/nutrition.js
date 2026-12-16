@@ -2,7 +2,9 @@
 
 export const WEEK_DAYS = ['Lunedi', 'Martedi', 'Mercoledi', 'Giovedi', 'Venerdi', 'Sabato', 'Domenica'];
 export const MEAL_TYPES = ['Colazione', 'Spuntino', 'Pranzo', 'Merenda', 'Cena', 'Pre-nanna'];
-export const MEAL_ICONS = { Colazione: '☕', Spuntino: '🍎', Pranzo: '🍝', Merenda: '🥜', Cena: '🍽', 'Pre-nanna': '🌙' };
+// icone a linea (MaterialCommunityIcons) e colore di ogni pasto: stesso stile minimal del resto dell'app
+export const MEAL_GLYPHS = { Colazione: 'coffee-outline', Spuntino: 'food-apple-outline', Pranzo: 'bowl-mix-outline', Merenda: 'peanut-outline', Cena: 'silverware-fork-knife', 'Pre-nanna': 'weather-night' };
+export const MEAL_COLORS = { Colazione: '#F59E0B', Spuntino: '#16A34A', Pranzo: '#2563EB', Merenda: '#9333EA', Cena: '#DB2777', 'Pre-nanna': '#475467' };
 
 export const toNumber = (value) => {
   const number = Number.parseFloat(String(value ?? '').replace(',', '.'));
