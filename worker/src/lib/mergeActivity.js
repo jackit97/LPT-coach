@@ -51,6 +51,9 @@ export async function mergeIntoPlanned(sql, activityId, plannedId, { manual = fa
   const planned = (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${plannedId}`)[0];
   if (!activity || !planned || activity.utenteid !== planned.utenteid) return { error: 'Allenamento non trovato', status: 404 };
   if (!activity.external_provider || !isImportedOnly(activity)) return { error: 'Questa non è un\'attività importata da associare', status: 400 };
+  // gia' unita a una scheda dell'app (esercizi con i carichi): non si sposta, i dati scritti resterebbero orfani
+  const hasExercises = (await sql`SELECT 1 FROM calendar_workout_exercises WHERE workout_id = ${activityId} LIMIT 1`).length > 0;
+  if (hasExercises) return { error: 'Questa attività è già unita a una scheda con esercizi', status: 400 };
   if (planned.external_provider) return { error: 'L\'allenamento programmato ha già un\'attività associata', status: 400 };
   if (!compatible(activity, planned, { manual })) return { error: 'Tipo di allenamento diverso: non si possono associare', status: 400 };
 

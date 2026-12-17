@@ -51,7 +51,7 @@ function childSummary(child) {
 }
 import LoadChart from '../components/LoadChart';
 import ActivityCharts, { ZoneBars, LapsTable, fmtClock } from '../components/ActivityCharts';
-import StrengthAnalysis from '../components/StrengthAnalysis';
+import StrengthAnalysis, { WatchSetsTable } from '../components/StrengthAnalysis';
 import ChatThread from '../components/ChatThread';
 import DateField from '../components/DateField';
 import { parseBlocks, blockTitle, amountText, restText } from '../utils/functional';
@@ -152,6 +152,19 @@ function formatDuration(workout) {
 function durationFromSteps(steps) {
   const parse = (value) => { const parts = String(value || '').split(':').map(Number); if (!parts.every(Number.isFinite)) return 0; if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]; return parts.length === 2 ? parts[0] * 60 + parts[1] : 0; };
   return steps.reduce((total, step) => total + parse(step.duration), 0);
+}
+
+// titolo di sezione (scheda scritta nell'app / dati dell'orologio)
+function SectionHeading({ icon, title, subtitle }) {
+  return (
+    <View style={styles.sectionHeading}>
+      <View style={styles.sectionHeadingIcon}><Ionicons name={icon} size={16} color={colors.primary} /></View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.sectionHeadingTitle}>{title}</Text>
+        {!!subtitle && <Text style={styles.sectionHeadingSub}>{subtitle}</Text>}
+      </View>
+    </View>
+  );
 }
 
 export default function WorkoutDetailScreen({ route, navigation }) {
@@ -469,7 +482,131 @@ export default function WorkoutDetailScreen({ route, navigation }) {
   const skipped = workout.stato === 'saltato';
   // attivita' importata senza nulla di programmato dietro (stessa regola del calcolo del carico)
   const importedOnly = !!workout.external_provider && !workout.endurance_session_id && !workout.schedaid && !workout.plan_assignment_id
-    && (workout.rpe_pianificato === null || workout.rpe_pianificato === undefined) && !workout.funzionale_json && !workout.endurance;
+    && (workout.rpe_pianificato === null || workout.rpe_pianificato === undefined) && !workout.funzionale_json && !workout.endurance && !(workout.esercizi?.length > 0);
+
+  // allenamento fatto con l'orologio su una scheda dell'app: prima quello scritto nell'app, poi i dati dell'orologio
+  const appFirst = !!workout.external_provider && workout.tipo !== 'endurance' && workout.esercizi?.length > 0;
+  const watchSets = Array.isArray(workout.streams?.sets) ? workout.streams.sets : [];
+  const activityBanner = (
+    ['strava', 'file', 'garmin'].includes(workout.external_provider) && (
+      <View style={[styles.stravaBanner, workout.external_provider !== 'strava' && styles.fileBanner]}>
+        <View style={styles.stravaBannerHeader}>
+          <Text style={{ fontSize: 18 }}>{workout.external_provider === 'strava' ? '⚡' : '⌚'}</Text>
+          <View>
+            <Text style={[styles.stravaBannerTitle, workout.external_provider !== 'strava' && { color: colors.primary }]}>
+              {workout.external_provider === 'strava' ? 'Attività Strava sincronizzata' : workout.external_provider === 'garmin' ? 'Attività sincronizzata da Garmin Connect' : 'Attività importata da file'}
+            </Text>
+            {workout.external_provider === 'strava' && <Text style={styles.stravaBannerSubtitle}>ID attività: {workout.external_id}</Text>}
+          </View>
+        </View>
+        <View style={styles.stravaMetricGrid}>
+          {!!workout.distance_km && (
+            <View style={styles.stravaMetricCard}>
+              <Text style={styles.stravaMetricLabel}>Distanza</Text>
+              <Text style={styles.stravaMetricValue}>{Number(workout.distance_km).toFixed(2)} km</Text>
+            </View>
+          )}
+          {!!(workout.feedback?.durata_effettiva_minuti || workout.durata_secondi || workout.durata_minuti) && (
+            <View style={styles.stravaMetricCard}>
+              <Text style={styles.stravaMetricLabel}>Tempo</Text>
+              {/* attivita' unita a un programmato: il tempo svolto e' nel feedback, la durata del workout e' quella pianificata */}
+              <Text style={styles.stravaMetricValue}>{importedOnly || !workout.feedback?.durata_effettiva_minuti ? formatDuration(workout) : formatDuration({ durata_minuti: workout.feedback.durata_effettiva_minuti })}</Text>
+            </View>
+          )}
+          {!!workout.avg_hr && (
+            <View style={styles.stravaMetricCard}>
+              <Text style={styles.stravaMetricLabel}>FC Media</Text>
+              <Text style={styles.stravaMetricValue}>{workout.avg_hr} bpm</Text>
+            </View>
+          )}
+          {!!workout.elev_gain_m && (
+            <View style={styles.stravaMetricCard}>
+              <Text style={styles.stravaMetricLabel}>Dislivello</Text>
+              <Text style={styles.stravaMetricValue}>+{workout.elev_gain_m} m</Text>
+            </View>
+          )}
+        </View>
+      </View>
+    )
+  );
+
+  const exercisesBlock = (
+    workout.esercizi?.length > 0 && (() => {
+      // riga di un esercizio (tocco: scheda con video, note, esecuzione)
+      const renderExercise = (ex, exIndex, ss) => (
+          <Pressable key={ex.exercise_id} style={({ pressed }) => [styles.exerciseRow, ss && inSuperset(ss.first), pressed && { opacity: 0.8 }]} onPress={() => setOpenExercise(ex)}>
+            <View style={styles.exerciseHeader}>
+              <SupersetTag info={ss} />
+              <Text style={[styles.exerciseName, { flex: 1 }, ex.saltato === true && styles.exerciseNameSkipped]}>{ex.nome}</Text>
+              {ex.saltato === true && <Text style={styles.skipChip}>Saltato</Text>}
+              {!!ex.recupero_di && <Text style={styles.recoverChip}>Recupero</Text>}
+              {/* video solo per gli allenamenti di pesistica/forza */}
+              {!!ex.video_url && workout.tipo !== 'endurance' && (
+                <View style={styles.playBadge}><Ionicons name="play" size={15} color="#fff" style={{ marginLeft: 2 }} /></View>
+              )}
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+            </View>
+            <Text style={styles.exerciseMeta}>
+              {[ex._fText, workout.tipo !== 'funzionale' && ex.serie && `${ex.serie} serie`, ex.riscaldamento === true && '+1 riscaldamento', ex.ripetizioni && `${ex.ripetizioni} rip`, ex.carico, ex.recupero && `rec ${ex.recupero}`]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+            {!!ex.serie_eseguite_json && (() => { let list = []; try { list = JSON.parse(ex.serie_eseguite_json) || []; } catch { list = []; } return list.length ? (
+              <Text style={styles.setsDone} numberOfLines={1}>✓ Fatte: {list.map((set) => `${set.reps ?? '—'}×${set.kg ?? 0}kg`).join(' · ')}</Text>
+            ) : null; })()}
+            {!!ex.note && <Text style={[styles.exerciseNote, workout.tipo !== 'endurance' && styles.gymNote]} numberOfLines={2}>{ex.note}</Text>}
+            {!!ex.note_atleta && <Text style={styles.athleteNote} numberOfLines={1}>📝 {isCoach ? 'Nota atleta' : 'La mia nota'}: {ex.note_atleta}</Text>}
+            {(!!ex.esecuzione_video_url || !!ex.esecuzione_dubbi) && (
+              <View style={styles.execChips}>
+                {!!ex.esecuzione_video_url && <Text style={styles.execChip}>🎥 Video esecuzione</Text>}
+                {!!ex.esecuzione_dubbi && <Text style={[styles.execChip, styles.execChipDoubt]} numberOfLines={1}>❓ {ex.esecuzione_dubbi}</Text>}
+              </View>
+            )}
+          </Pressable>
+      );
+      const functionalBlocks = workout.tipo === 'funzionale' ? parseBlocks(workout.funzionale_json) : null;
+      if (functionalBlocks) {
+        // funzionale a blocchi: gli esercizi in tabella sono nello stesso ordine dei blocchi
+        let offset = 0;
+        return (
+          <View style={styles.section}>
+            <Text style={typography.h3}>Blocchi</Text>
+            {functionalBlocks.map((block, blockIndex) => {
+              const rows = workout.esercizi.slice(offset, offset + block.esercizi.length);
+              offset += block.esercizi.length;
+              const hint = { circuito: 'esercizi in sequenza', emom: block.esercizi.length > 1 ? 'un esercizio per intervallo, a rotazione' : 'all\'inizio di ogni intervallo', amrap: 'più giri possibili', fortime: 'il più veloce possibile' }[block.tipo];
+              return (
+                <View key={blockIndex} style={styles.fBlock}>
+                  <View style={styles.circuitBox}>
+                    <View style={styles.fBadge}><Text style={styles.fBadgeText}>{String.fromCharCode(65 + blockIndex)}</Text></View>
+                    <Text style={[styles.circuitText, { flexShrink: 1 }]}>{blockTitle(block)}</Text>
+                    {!!hint && <Text style={styles.circuitHint}>{hint}</Text>}
+                  </View>
+                  {!!block.nome && <Text style={styles.fBlockName}>{block.nome}</Text>}
+                  {rows.map((ex, index) => renderExercise({ ...ex, carico: null, ripetizioni: null, _fText: amountText(block.esercizi[index] || {}) }, index, null))}
+                  {!!block.recupero && <Text style={styles.fRest}>⏸ {restText(block.recupero)}</Text>}
+                </View>
+              );
+            })}
+          </View>
+        );
+      }
+      return (
+        <View style={styles.section}>
+          <Text style={typography.h3}>{workout.tipo === 'funzionale' ? 'Circuito' : 'Esercizi'}</Text>
+          {workout.tipo === 'funzionale' && (() => {
+            const rounds = Math.max(1, ...workout.esercizi.map((ex) => Number(ex.serie) || 1));
+            return <View style={styles.circuitBox}>
+              <Ionicons name="repeat" size={18} color={colors.primary} />
+              <Text style={styles.circuitText}>{rounds > 1 ? `Ripeti il circuito ${rounds} volte` : 'Circuito da fare 1 volta'}</Text>
+              <Text style={styles.circuitHint}>esercizi in sequenza</Text>
+            </View>;
+          })()}
+          {renderWithSupersets(workout.esercizi, renderExercise)}
+        </View>
+      );
+    })()
+  );
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg }}>
@@ -527,45 +664,24 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         </Text>
       </View>
 
-      {['strava', 'file', 'garmin'].includes(workout.external_provider) && (
-        <View style={[styles.stravaBanner, workout.external_provider !== 'strava' && styles.fileBanner]}>
-          <View style={styles.stravaBannerHeader}>
-            <Text style={{ fontSize: 18 }}>{workout.external_provider === 'strava' ? '⚡' : '⌚'}</Text>
-            <View>
-              <Text style={[styles.stravaBannerTitle, workout.external_provider !== 'strava' && { color: colors.primary }]}>
-                {workout.external_provider === 'strava' ? 'Attività Strava sincronizzata' : workout.external_provider === 'garmin' ? 'Attività sincronizzata da Garmin Connect' : 'Attività importata da file'}
-              </Text>
-              {workout.external_provider === 'strava' && <Text style={styles.stravaBannerSubtitle}>ID attività: {workout.external_id}</Text>}
+      {!appFirst && activityBanner}
+
+      {appFirst && (
+        <>
+          <SectionHeading icon="phone-portrait-outline" title="Scritto nell'app" subtitle="Esercizi, carichi e note salvati nell'app" />
+          {exercisesBlock}
+          {workout.tipo !== 'funzionale' && workout.stato === 'completato' && (
+            <StrengthAnalysis analysis={workout.analisi_forza} onOpenExercise={openExerciseById} />
+          )}
+          <SectionHeading icon="watch-outline" title={workout.external_provider === 'strava' ? 'Allenamento Strava' : workout.external_provider === 'garmin' ? 'Allenamento Garmin' : 'Allenamento dall\'orologio'} subtitle={workout.external_provider === 'strava' ? 'Dati sincronizzati da Strava' : 'Dati registrati dall\'orologio'} />
+          {activityBanner}
+          {watchSets.length > 0 && (
+            <View style={styles.chartSection}>
+              <Text style={typography.h3}>Serie registrate dall'orologio</Text>
+              <WatchSetsTable sets={watchSets} />
             </View>
-          </View>
-          <View style={styles.stravaMetricGrid}>
-            {!!workout.distance_km && (
-              <View style={styles.stravaMetricCard}>
-                <Text style={styles.stravaMetricLabel}>Distanza</Text>
-                <Text style={styles.stravaMetricValue}>{Number(workout.distance_km).toFixed(2)} km</Text>
-              </View>
-            )}
-            {!!(workout.feedback?.durata_effettiva_minuti || workout.durata_secondi || workout.durata_minuti) && (
-              <View style={styles.stravaMetricCard}>
-                <Text style={styles.stravaMetricLabel}>Tempo</Text>
-                {/* attivita' unita a un programmato: il tempo svolto e' nel feedback, la durata del workout e' quella pianificata */}
-                <Text style={styles.stravaMetricValue}>{importedOnly || !workout.feedback?.durata_effettiva_minuti ? formatDuration(workout) : formatDuration({ durata_minuti: workout.feedback.durata_effettiva_minuti })}</Text>
-              </View>
-            )}
-            {!!workout.avg_hr && (
-              <View style={styles.stravaMetricCard}>
-                <Text style={styles.stravaMetricLabel}>FC Media</Text>
-                <Text style={styles.stravaMetricValue}>{workout.avg_hr} bpm</Text>
-              </View>
-            )}
-            {!!workout.elev_gain_m && (
-              <View style={styles.stravaMetricCard}>
-                <Text style={styles.stravaMetricLabel}>Dislivello</Text>
-                <Text style={styles.stravaMetricValue}>+{workout.elev_gain_m} m</Text>
-              </View>
-            )}
-          </View>
-        </View>
+          )}
+        </>
       )}
 
       {workout.load?.zone_profile?.length > 0 && (
@@ -594,7 +710,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
 
       {workout.tipo === 'endurance' && <LoadDetail load={workout.load} />}
 
-      {workout.tipo !== 'endurance' && workout.tipo !== 'funzionale' && workout.stato === 'completato' && (
+      {!appFirst && workout.tipo !== 'endurance' && workout.tipo !== 'funzionale' && workout.stato === 'completato' && (
         <StrengthAnalysis analysis={workout.analisi_forza} onOpenExercise={openExerciseById} />
       )}
 
@@ -836,81 +952,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         </View>
       )}
 
-      {workout.esercizi?.length > 0 && (() => {
-        // riga di un esercizio (tocco: scheda con video, note, esecuzione)
-        const renderExercise = (ex, exIndex, ss) => (
-            <Pressable key={ex.exercise_id} style={({ pressed }) => [styles.exerciseRow, ss && inSuperset(ss.first), pressed && { opacity: 0.8 }]} onPress={() => setOpenExercise(ex)}>
-              <View style={styles.exerciseHeader}>
-                <SupersetTag info={ss} />
-                <Text style={[styles.exerciseName, { flex: 1 }, ex.saltato === true && styles.exerciseNameSkipped]}>{ex.nome}</Text>
-                {ex.saltato === true && <Text style={styles.skipChip}>Saltato</Text>}
-                {!!ex.recupero_di && <Text style={styles.recoverChip}>Recupero</Text>}
-                {/* video solo per gli allenamenti di pesistica/forza */}
-                {!!ex.video_url && workout.tipo !== 'endurance' && (
-                  <View style={styles.playBadge}><Ionicons name="play" size={15} color="#fff" style={{ marginLeft: 2 }} /></View>
-                )}
-                <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-              </View>
-              <Text style={styles.exerciseMeta}>
-                {[ex._fText, workout.tipo !== 'funzionale' && ex.serie && `${ex.serie} serie`, ex.riscaldamento === true && '+1 riscaldamento', ex.ripetizioni && `${ex.ripetizioni} rip`, ex.carico, ex.recupero && `rec ${ex.recupero}`]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </Text>
-              {!!ex.serie_eseguite_json && (() => { let list = []; try { list = JSON.parse(ex.serie_eseguite_json) || []; } catch { list = []; } return list.length ? (
-                <Text style={styles.setsDone} numberOfLines={1}>✓ Fatte: {list.map((set) => `${set.reps ?? '—'}×${set.kg ?? 0}kg`).join(' · ')}</Text>
-              ) : null; })()}
-              {!!ex.note && <Text style={[styles.exerciseNote, workout.tipo !== 'endurance' && styles.gymNote]} numberOfLines={2}>{ex.note}</Text>}
-              {!!ex.note_atleta && <Text style={styles.athleteNote} numberOfLines={1}>📝 {isCoach ? 'Nota atleta' : 'La mia nota'}: {ex.note_atleta}</Text>}
-              {(!!ex.esecuzione_video_url || !!ex.esecuzione_dubbi) && (
-                <View style={styles.execChips}>
-                  {!!ex.esecuzione_video_url && <Text style={styles.execChip}>🎥 Video esecuzione</Text>}
-                  {!!ex.esecuzione_dubbi && <Text style={[styles.execChip, styles.execChipDoubt]} numberOfLines={1}>❓ {ex.esecuzione_dubbi}</Text>}
-                </View>
-              )}
-            </Pressable>
-        );
-        const functionalBlocks = workout.tipo === 'funzionale' ? parseBlocks(workout.funzionale_json) : null;
-        if (functionalBlocks) {
-          // funzionale a blocchi: gli esercizi in tabella sono nello stesso ordine dei blocchi
-          let offset = 0;
-          return (
-            <View style={styles.section}>
-              <Text style={typography.h3}>Blocchi</Text>
-              {functionalBlocks.map((block, blockIndex) => {
-                const rows = workout.esercizi.slice(offset, offset + block.esercizi.length);
-                offset += block.esercizi.length;
-                const hint = { circuito: 'esercizi in sequenza', emom: block.esercizi.length > 1 ? 'un esercizio per intervallo, a rotazione' : 'all\'inizio di ogni intervallo', amrap: 'più giri possibili', fortime: 'il più veloce possibile' }[block.tipo];
-                return (
-                  <View key={blockIndex} style={styles.fBlock}>
-                    <View style={styles.circuitBox}>
-                      <View style={styles.fBadge}><Text style={styles.fBadgeText}>{String.fromCharCode(65 + blockIndex)}</Text></View>
-                      <Text style={[styles.circuitText, { flexShrink: 1 }]}>{blockTitle(block)}</Text>
-                      {!!hint && <Text style={styles.circuitHint}>{hint}</Text>}
-                    </View>
-                    {!!block.nome && <Text style={styles.fBlockName}>{block.nome}</Text>}
-                    {rows.map((ex, index) => renderExercise({ ...ex, carico: null, ripetizioni: null, _fText: amountText(block.esercizi[index] || {}) }, index, null))}
-                    {!!block.recupero && <Text style={styles.fRest}>⏸ {restText(block.recupero)}</Text>}
-                  </View>
-                );
-              })}
-            </View>
-          );
-        }
-        return (
-          <View style={styles.section}>
-            <Text style={typography.h3}>{workout.tipo === 'funzionale' ? 'Circuito' : 'Esercizi'}</Text>
-            {workout.tipo === 'funzionale' && (() => {
-              const rounds = Math.max(1, ...workout.esercizi.map((ex) => Number(ex.serie) || 1));
-              return <View style={styles.circuitBox}>
-                <Ionicons name="repeat" size={18} color={colors.primary} />
-                <Text style={styles.circuitText}>{rounds > 1 ? `Ripeti il circuito ${rounds} volte` : 'Circuito da fare 1 volta'}</Text>
-                <Text style={styles.circuitHint}>esercizi in sequenza</Text>
-              </View>;
-            })()}
-            {renderWithSupersets(workout.esercizi, renderExercise)}
-          </View>
-        );
-      })()}
+      {!appFirst && exercisesBlock}
 
       {/* analisi di carichi e volumi: solo pesistica (nei funzionali metri/kcal non sono kg) */}
       {workout.tipo !== 'endurance' && workout.tipo !== 'funzionale' && workout.stato !== 'completato' && (
@@ -1041,6 +1083,10 @@ export default function WorkoutDetailScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.lg, marginBottom: spacing.xs, paddingBottom: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.border },
+  sectionHeadingIcon: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.primary + '1A', alignItems: 'center', justifyContent: 'center' },
+  sectionHeadingTitle: { fontSize: 15, fontWeight: '800', color: colors.text, textTransform: 'uppercase', letterSpacing: 0.4 },
+  sectionHeadingSub: { fontSize: 12, color: colors.textMuted, marginTop: 1 },
   mergeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, marginTop: spacing.xs },
   mergeRowOn: { borderColor: colors.primary, backgroundColor: colors.primaryLight },
   mergeTitle: { fontWeight: '700', color: colors.text, fontSize: 14 },

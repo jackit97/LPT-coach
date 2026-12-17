@@ -48,6 +48,30 @@ function Trend({ storico, current }) {
   );
 }
 
+// tabella delle serie registrate dall'orologio (esercizio, ripetizioni, kg, tempo)
+export function WatchSetsTable({ sets = [] }) {
+  return (
+    <View>
+      <View style={styles.setHead}>
+        <Text style={[styles.setCell, { flex: 0.4 }]}>#</Text>
+        <Text style={[styles.setCell, { flex: 2, textAlign: 'left' }]}>Esercizio</Text>
+        <Text style={styles.setCell}>Rip</Text>
+        <Text style={styles.setCell}>Kg</Text>
+        <Text style={styles.setCell}>Tempo</Text>
+      </View>
+      {sets.map((set, index) => (
+        <View key={index} style={styles.setRow}>
+          <Text style={[styles.setCell, { flex: 0.4, color: colors.textMuted }]}>{index + 1}</Text>
+          <Text style={[styles.setCell, { flex: 2, textAlign: 'left', fontWeight: '700' }]} numberOfLines={1}>{set.esercizio || set.nome || 'Serie'}</Text>
+          <Text style={styles.setCell}>{set.reps ?? '—'}</Text>
+          <Text style={styles.setCell}>{typeof set.kg === 'number' ? fmtNum(set.kg) : (set.kg || '—')}</Text>
+          <Text style={styles.setCell}>{set.secondi ? `${Math.floor(set.secondi / 60)}:${String(set.secondi % 60).padStart(2, '0')}` : '—'}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export default function StrengthAnalysis({ analysis, onOpenExercise }) {
   if (!analysis || !analysis.esercizi?.length) return null;
   const maxVolume = Math.max(...analysis.esercizi.map((ex) => ex.volume_kg || 0), 1);
@@ -117,22 +141,7 @@ export default function StrengthAnalysis({ analysis, onOpenExercise }) {
       {analysis.fonte === 'file' && (
         <>
           <Text style={styles.subTitle}>Serie registrate</Text>
-          <View style={styles.setHead}>
-            <Text style={[styles.setCell, { flex: 0.4 }]}>#</Text>
-            <Text style={[styles.setCell, { flex: 2, textAlign: 'left' }]}>Esercizio</Text>
-            <Text style={styles.setCell}>Rip</Text>
-            <Text style={styles.setCell}>Kg</Text>
-            <Text style={styles.setCell}>Tempo</Text>
-          </View>
-          {analysis.esercizi.flatMap((ex) => ex.sets.map((set) => ({ ...set, nome: ex.nome }))).map((set, index) => (
-            <View key={index} style={styles.setRow}>
-              <Text style={[styles.setCell, { flex: 0.4, color: colors.textMuted }]}>{index + 1}</Text>
-              <Text style={[styles.setCell, { flex: 2, textAlign: 'left', fontWeight: '700' }]} numberOfLines={1}>{set.nome}</Text>
-              <Text style={styles.setCell}>{set.reps ?? '—'}</Text>
-              <Text style={styles.setCell}>{typeof set.kg === 'number' ? fmtNum(set.kg) : (set.kg || '—')}</Text>
-              <Text style={styles.setCell}>{set.secondi ? `${Math.floor(set.secondi / 60)}:${String(set.secondi % 60).padStart(2, '0')}` : '—'}</Text>
-            </View>
-          ))}
+          <WatchSetsTable sets={analysis.esercizi.flatMap((ex) => ex.sets.map((set) => ({ ...set, esercizio: ex.nome })))} />
         </>
       )}
     </View>
