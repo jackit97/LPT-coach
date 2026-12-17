@@ -82,11 +82,24 @@ const PUSH_KINDS = {
   'activity-details': ['activityDetails', 'details'],
 };
 
+// Garmin non firma le notifiche: con GARMIN_PUSH_SECRET impostato si accettano solo quelle che arrivano
+// agli indirizzi con il segreto (chi non lo conosce non puo' scollegare atleti o inviare attivita' false).
+// Il portale Garmin toglie la query string, quindi il segreto va nel percorso: /garmin/push/<segreto>/<tipo>
+// (resta valido anche ?k=<segreto>).
+const pushAllowed = (c, key) => !c.env.GARMIN_PUSH_SECRET || key === c.env.GARMIN_PUSH_SECRET || c.req.query('k') === c.env.GARMIN_PUSH_SECRET;
+
+app.post('/push/:key/:kind', async (c) => {
+  // finche' il segreto non e' impostato sul worker si accetta qualsiasi valore (si puo' aggiornare prima il portale)
+  if (c.env.GARMIN_PUSH_SECRET && c.req.param('key') !== c.env.GARMIN_PUSH_SECRET) return c.json({ message: 'Not found' }, 404);
+  return handlePush(c, c.req.param('kind'));
+});
+
 app.post('/push/:kind', async (c) => {
-  // Garmin non firma le notifiche: con GARMIN_PUSH_SECRET impostato si accettano solo quelle che arrivano
-  // agli indirizzi configurati sul portale con ?k=<segreto> (chi non lo conosce non puo' scollegare atleti o inviare attivita' false)
-  if (c.env.GARMIN_PUSH_SECRET && c.req.query('k') !== c.env.GARMIN_PUSH_SECRET) return c.json({ message: 'Not found' }, 404);
-  const kind = c.req.param('kind');
+  if (!pushAllowed(c, null)) return c.json({ message: 'Not found' }, 404);
+  return handlePush(c, c.req.param('kind'));
+});
+
+async function handlePush(c, kind) {
   const sql = db(c.env);
   const body = await c.req.json().catch(() => ({}));
 
@@ -114,7 +127,7 @@ app.post('/push/:kind', async (c) => {
     if (queued) await drainActivityQueue(sql, c.env, { limit: 3 });
   })());
   return c.json({ ok: true });
-});
+}
 
 // ---------- autenticate ----------
 const auth = authenticate();
