@@ -364,6 +364,21 @@ export default function WorkoutDetailScreen({ route, navigation }) {
       setWorkout((current) => ({ ...current, analisi_forza: data.analisi_forza, load: data.load }));
     } catch { /* l'analisi si aggiorna alla prossima apertura */ }
   };
+  // aggiunge a questa scheda un esercizio saltato nella precedente
+  const [recovering, setRecovering] = useState(null);
+  const [recoverError, setRecoverError] = useState(null);
+  const recoverExercise = async (exerciseId) => {
+    setRecovering(exerciseId);
+    setRecoverError(null);
+    try {
+      await api.post(`/calendar/${workoutId}/recupera`, { exerciseId });
+      await load();
+    } catch (e) {
+      setRecoverError(e?.response?.data?.message || 'Non è stato possibile aggiungere l\'esercizio');
+    } finally {
+      setRecovering(null);
+    }
+  };
   const openExerciseById = (id) => { const ex = workout?.esercizi?.find((row) => row.exercise_id === id); if (ex) setOpenExercise(ex); };
   const onExecutionChange = (id, changes) => {
     setWorkout((current) => ({ ...current, esercizi: current.esercizi.map((ex) => (ex.exercise_id === id ? { ...ex, ...changes } : ex)) }));
@@ -785,13 +800,51 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         </View>
       )}
 
+      {/* esercizi saltati nella scheda di forza precedente: l'atleta (o il coach) puo' aggiungere solo quelli */}
+      {workout.da_recuperare?.esercizi?.length > 0 && (
+        <View style={styles.recoverCard}>
+          <View style={styles.recoverHead}>
+            <Ionicons name="return-down-forward-outline" size={18} color={colors.primary} />
+            <Text style={styles.recoverTitle}>{workout.da_recuperare.esercizi.length === 1 ? 'Esercizio saltato la volta scorsa' : 'Esercizi saltati la volta scorsa'}</Text>
+          </View>
+          <Text style={styles.recoverText}>
+            In «{workout.da_recuperare.from?.titolo}» del {String(workout.da_recuperare.from?.data || '').split('-').reverse().slice(0, 2).join('/')}{(() => { const one = workout.da_recuperare.esercizi.length === 1; return isCoach
+              ? (one ? ' l\'atleta non l\'ha fatto: può aggiungerlo a questa scheda, oppure puoi farlo tu.' : ' l\'atleta non li ha fatti: può aggiungerli a questa scheda, oppure puoi farlo tu.')
+              : (one ? ' non l\'hai fatto: puoi aggiungerlo in fondo a questa scheda.' : ' non li hai fatti: puoi aggiungerli in fondo a questa scheda.'); })()}
+          </Text>
+          {workout.da_recuperare.esercizi.map((ex) => (
+            <View key={ex.exercise_id} style={styles.recoverRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.recoverName}>{ex.nome}</Text>
+                <Text style={styles.exerciseMeta}>{[ex.serie && `${ex.serie} serie`, ex.ripetizioni && `${ex.ripetizioni} rip`, ex.carico, ex.recupero && `rec ${ex.recupero}`].filter(Boolean).join(' · ')}</Text>
+              </View>
+              <Pressable
+                style={({ pressed }) => [styles.recoverBtn, (pressed || recovering === ex.exercise_id) && { opacity: 0.7 }]}
+                disabled={!!recovering}
+                onPress={() => recoverExercise(ex.exercise_id)}
+              >
+                {recovering === ex.exercise_id ? <ActivityIndicator color="#fff" size="small" /> : (
+                  <>
+                    <Ionicons name="add" size={16} color="#fff" />
+                    <Text style={styles.recoverBtnText}>Aggiungi</Text>
+                  </>
+                )}
+              </Pressable>
+            </View>
+          ))}
+          {!!recoverError && <Text style={styles.errorText}>{recoverError}</Text>}
+        </View>
+      )}
+
       {workout.esercizi?.length > 0 && (() => {
         // riga di un esercizio (tocco: scheda con video, note, esecuzione)
         const renderExercise = (ex, exIndex, ss) => (
             <Pressable key={ex.exercise_id} style={({ pressed }) => [styles.exerciseRow, ss && inSuperset(ss.first), pressed && { opacity: 0.8 }]} onPress={() => setOpenExercise(ex)}>
               <View style={styles.exerciseHeader}>
                 <SupersetTag info={ss} />
-                <Text style={[styles.exerciseName, { flex: 1 }]}>{ex.nome}</Text>
+                <Text style={[styles.exerciseName, { flex: 1 }, ex.saltato === true && styles.exerciseNameSkipped]}>{ex.nome}</Text>
+                {ex.saltato === true && <Text style={styles.skipChip}>Saltato</Text>}
+                {!!ex.recupero_di && <Text style={styles.recoverChip}>Recupero</Text>}
                 {/* video solo per gli allenamenti di pesistica/forza */}
                 {!!ex.video_url && workout.tipo !== 'endurance' && (
                   <View style={styles.playBadge}><Ionicons name="play" size={15} color="#fff" style={{ marginLeft: 2 }} /></View>
@@ -875,6 +928,8 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         onExecutionChange={onExecutionChange}
         onSetsSaved={onSetsSaved}
         history={workout.tipo === 'forza' ? { athleteId: workout.utenteid, before: String(workout.data || '').slice(0, 10), excludeWorkoutId: workout.workout_id } : null}
+        allowSkip={workout.tipo === 'forza'}
+        onRecoveryRemoved={() => { setOpenExercise(null); load(); }}
       />
 
       {workout.tipo !== 'endurance' && workout.esercizi?.length > 0 && (workout.report || (!isCoach && workout.stato === 'completato')) && (
@@ -1082,6 +1137,18 @@ const styles = StyleSheet.create({
   zonesToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: spacing.sm, marginBottom: spacing.xs, borderWidth: 1, borderColor: colors.primary, borderRadius: radius.pill, paddingHorizontal: spacing.md, paddingVertical: 6, backgroundColor: colors.primaryLight },
   zonesToggleText: { color: colors.primary, fontWeight: '700', fontSize: 13 },
   zoneLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  exerciseNameSkipped: { color: colors.textMuted, textDecorationLine: 'line-through' },
+  skipChip: { fontSize: 11, fontWeight: '800', color: '#B45309', backgroundColor: '#FFF7E6', borderWidth: 1, borderColor: '#F5C26B', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden' },
+  recoverChip: { fontSize: 11, fontWeight: '800', color: colors.primary, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden' },
+  recoverCard: { marginTop: spacing.lg, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 4, borderLeftColor: colors.primary },
+  recoverHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  recoverTitle: { fontSize: 15, fontWeight: '800', color: colors.text },
+  recoverText: { fontSize: 13, color: colors.textMuted, marginTop: 4, lineHeight: 18 },
+  recoverRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
+  recoverName: { fontSize: 15, fontWeight: '700', color: colors.text },
+  recoverBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.primary, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 8, minWidth: 96, justifyContent: 'center' },
+  recoverBtnText: { color: '#fff', fontWeight: '700', fontSize: 13 },
+  errorText: { color: colors.danger, marginTop: spacing.sm, fontWeight: '700' },
   exerciseRow: { backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, marginTop: spacing.sm, borderWidth: 1, borderColor: colors.border },
   exerciseHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   savedButton: { backgroundColor: '#ECFDF5' },

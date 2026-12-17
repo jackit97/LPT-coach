@@ -24,7 +24,9 @@ function initialSets(exercise) {
 }
 
 // history: { athleteId, before, excludeWorkoutId } -> storico dei carichi dello stesso esercizio nelle sedute precedenti
-export default function ExerciseSheet({ visible, exercise, source, isCoach, onClose, onSaved, allowExecution = false, onExecutionChange, onSetsSaved, history = null }) {
+// allowSkip: seduta di forza -> "segna come saltato" (recuperabile nella scheda di forza successiva);
+// un esercizio aggiunto per recupero (recupero_di) si puo' togliere (onRecoveryRemoved)
+export default function ExerciseSheet({ visible, exercise, source, isCoach, onClose, onSaved, allowExecution = false, onExecutionChange, onSetsSaved, history = null, allowSkip = false, onRecoveryRemoved }) {
   const { width, height } = useWindowDimensions();
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -43,6 +45,10 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
   const [setsSaved, setSetsSaved] = useState(false);
   const [savingSets, setSavingSets] = useState(false);
   const [setsError, setSetsError] = useState(null);
+  // esercizio saltato / recuperato
+  const [skipBusy, setSkipBusy] = useState(false);
+  const [skipError, setSkipError] = useState(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   useEffect(() => {
     if (!visible || !exercise) return;
@@ -58,6 +64,9 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
     setSets(initialSets(exercise));
     setSetsSaved(!!readSets(exercise.serie_eseguite_json).length);
     setSetsError(null);
+    setSkipError(null);
+    setSkipBusy(false);
+    setConfirmRemove(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, exercise?.esercizioid, exercise?.exercise_id]);
 
@@ -89,6 +98,32 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
 
   const execUrl = exercise.esecuzione_video_url || null;
   const trackSets = source === 'workout' && allowExecution;
+  const skipped = exercise?.saltato === true;
+  const showSets = trackSets && !skipped;
+
+  const setSkipped = async (value) => {
+    setSkipBusy(true);
+    setSkipError(null);
+    try {
+      const { data } = await api.put(`/calendar/exercises/${exercise.exercise_id}/saltato`, { saltato: value });
+      onExecutionChange?.(exercise.exercise_id, { saltato: data.saltato, saltato_at: data.saltato_at });
+    } catch (e) {
+      setSkipError(e?.response?.data?.message || 'Non è stato possibile salvare');
+    } finally {
+      setSkipBusy(false);
+    }
+  };
+  const removeRecovery = async () => {
+    setSkipBusy(true);
+    setSkipError(null);
+    try {
+      await api.delete(`/calendar/exercises/${exercise.exercise_id}/recupero`);
+      onRecoveryRemoved?.(exercise.exercise_id);
+    } catch (e) {
+      setSkipError(e?.response?.data?.message || 'Non è stato possibile togliere l\'esercizio');
+      setSkipBusy(false);
+    }
+  };
   const hasSavedSets = readSets(exercise.serie_eseguite_json).length > 0;
   const updateSet = (index, key, value) => { setSets((current) => current.map((set, i) => (i === index ? { ...set, [key]: value.slice(0, 15) } : set))); setSetsSaved(false); };
   const addSet = () => { setSets((current) => [...current, { ...(current[current.length - 1] || { reps: '', kg: '' }) }]); setSetsSaved(false); };
@@ -197,6 +232,52 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
               </View>
             )}
 
+            {source === 'workout' && !!exercise.recupero_di && (
+              <View style={styles.recoverBox}>
+                <View style={styles.skipRow}>
+                  <Ionicons name="return-down-forward-outline" size={18} color={colors.primary} />
+                  <Text style={[styles.body, { flex: 1 }]}>Aggiunto per recuperare l'esercizio saltato nella scheda precedente.</Text>
+                </View>
+                {!confirmRemove ? (
+                  <Pressable onPress={() => setConfirmRemove(true)} style={styles.skipLink}>
+                    <Text style={styles.skipLinkText}>Togli da questa scheda</Text>
+                  </Pressable>
+                ) : (
+                  <View style={styles.confirmRow}>
+                    <Text style={[styles.muted, { flex: 1 }]}>Lo togli? Tornerà tra quelli da recuperare.</Text>
+                    <Pressable onPress={() => setConfirmRemove(false)} style={styles.confirmBtn}><Text style={styles.confirmBtnText}>Annulla</Text></Pressable>
+                    <Pressable onPress={removeRecovery} disabled={skipBusy} style={[styles.confirmBtn, styles.confirmBtnDanger]}>
+                      {skipBusy ? <ActivityIndicator color="#fff" size="small" /> : <Text style={[styles.confirmBtnText, { color: '#fff' }]}>Togli</Text>}
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {allowSkip && source === 'workout' && !exercise.recupero_di && (
+              skipped ? (
+                <View style={styles.skipBox}>
+                  <View style={styles.skipRow}>
+                    <Ionicons name="play-skip-forward-outline" size={18} color={colors.warning} />
+                    <Text style={[styles.body, { flex: 1 }]}>{isCoach ? 'L\'atleta l\'ha segnato come saltato: potrà aggiungerlo alla prossima scheda di forza.' : 'Segnato come saltato: lo trovi da aggiungere nella prossima scheda di forza.'}</Text>
+                  </View>
+                  <Pressable onPress={() => setSkipped(false)} disabled={skipBusy} style={styles.skipLink}>
+                    <Text style={styles.skipLinkText}>{skipBusy ? 'Salvataggio…' : 'Annulla: l\'ho fatto'}</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable onPress={() => setSkipped(true)} disabled={skipBusy} style={({ pressed }) => [styles.skipButton, pressed && { opacity: 0.8 }]}>
+                  {skipBusy ? <ActivityIndicator color={colors.textMuted} size="small" /> : (
+                    <>
+                      <Ionicons name="play-skip-forward-outline" size={16} color={colors.textMuted} />
+                      <Text style={styles.skipButtonText}>Non l'ho fatto: segna come saltato</Text>
+                    </>
+                  )}
+                </Pressable>
+              )
+            )}
+            {!!skipError && <Text style={styles.error}>{skipError}</Text>}
+
             {!!history && (
               <ExerciseHistory
                 key={exercise.exercise_id || exercise.esercizioid}
@@ -208,7 +289,7 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
               />
             )}
 
-            {trackSets && (
+            {showSets && (
               <>
                 <Text style={styles.section}>{isCoach ? 'Serie eseguite dall\'atleta' : 'Serie eseguite'}</Text>
                 {isCoach && !hasSavedSets && <Text style={styles.muted}>L'atleta non ha ancora registrato le serie: puoi inserirle tu (es. seduta seguita di persona).</Text>}
@@ -344,8 +425,8 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
               </>
             ))}
 
-            {!trackSets && <Text style={styles.section}>{isCoach ? 'Note dell\'atleta' : 'Le mie note'}</Text>}
-            {trackSets ? null : isCoach ? (
+            {!showSets && <Text style={styles.section}>{isCoach ? 'Note dell\'atleta' : 'Le mie note'}</Text>}
+            {showSets ? null : isCoach ? (
               <Text style={exercise.note_atleta ? styles.body : styles.muted}>{exercise.note_atleta || 'L\'atleta non ha ancora scritto note su questo esercizio.'}</Text>
             ) : (
               <>
@@ -391,6 +472,17 @@ const styles = StyleSheet.create({
   playCircle: { width: 60, height: 60, borderRadius: 30, backgroundColor: 'rgba(220,38,38,0.95)', alignItems: 'center', justifyContent: 'center' },
   posterText: { color: '#fff', fontWeight: '800', marginTop: spacing.sm },
   input: { minHeight: 90, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, backgroundColor: colors.surfaceAlt, textAlignVertical: 'top', fontSize: 15 },
+  skipButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, borderStyle: 'dashed' },
+  skipButtonText: { color: colors.textMuted, fontWeight: '700', fontSize: 13 },
+  skipBox: { marginTop: spacing.md, padding: spacing.sm, borderRadius: radius.md, backgroundColor: '#FFF7E6', borderWidth: 1, borderColor: '#F5C26B' },
+  recoverBox: { marginTop: spacing.md, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border },
+  skipRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  skipLink: { alignSelf: 'flex-start', marginTop: spacing.xs, marginLeft: 26, paddingVertical: 2 },
+  skipLinkText: { color: colors.accent, fontWeight: '700', fontSize: 13 },
+  confirmRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm },
+  confirmBtn: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, minWidth: 64, alignItems: 'center' },
+  confirmBtnDanger: { backgroundColor: colors.danger, borderColor: colors.danger },
+  confirmBtnText: { fontWeight: '700', fontSize: 13, color: colors.text },
   setNoteBox: { marginTop: spacing.sm, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border },
   setNoteLabel: { fontSize: 12, fontWeight: '800', color: colors.text, marginTop: spacing.md, marginBottom: 2 },
   setNoteHelp: { fontSize: 12, color: colors.textMuted, marginBottom: spacing.xs },

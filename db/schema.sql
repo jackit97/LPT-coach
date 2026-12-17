@@ -905,3 +905,10 @@ ALTER TABLE lptapp.utenti ADD COLUMN IF NOT EXISTS reset_token_hash TEXT;
 ALTER TABLE lptapp.utenti ADD COLUMN IF NOT EXISTS reset_scadenza TIMESTAMP;
 ALTER TABLE lptapp.utenti ADD COLUMN IF NOT EXISTS reset_inviato_at TIMESTAMP;
 CREATE INDEX IF NOT EXISTS utenti_reset_token_idx ON lptapp.utenti (reset_token_hash) WHERE reset_token_hash IS NOT NULL;
+
+-- Esercizi saltati e recuperati nella scheda di forza successiva
+ALTER TABLE lptapp.calendar_workout_exercises ADD COLUMN IF NOT EXISTS saltato BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE lptapp.calendar_workout_exercises ADD COLUMN IF NOT EXISTS saltato_at TIMESTAMP;
+-- esercizio aggiunto dall'atleta per recuperarne uno saltato (exercise_id dell'originale)
+ALTER TABLE lptapp.calendar_workout_exercises ADD COLUMN IF NOT EXISTS recupero_di INT;
+CREATE INDEX IF NOT EXISTS idx_cwe_recupero_di ON lptapp.calendar_workout_exercises (recupero_di) WHERE recupero_di IS NOT NULL;

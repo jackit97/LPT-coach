@@ -894,6 +894,116 @@ app.put('/exercises/:id{[0-9]+}/sets', async (c) => {
   return c.json({ exercise_id: id, serie_eseguite_json: clean.length ? JSON.stringify(clean) : null });
 });
 
+// ---- Esercizi saltati: l'atleta segna un esercizio come saltato e lo recupera nella scheda di forza successiva ----
+
+// esercizi saltati nella seduta di forza precedente a questa e non ancora recuperati
+async function skippedToRecover(sql, workout) {
+  if (workout.tipo !== 'forza' || workout.stato === 'completato') return { from: null, esercizi: [] };
+  let prev;
+  try {
+    prev = (await sql`
+      SELECT workout_id, data, titolo FROM calendar_workouts
+      WHERE utenteid = ${workout.utenteid} AND tipo = 'forza' AND workout_id <> ${workout.workout_id}
+        AND (data < ${isoDay(workout.data)} OR (data = ${isoDay(workout.data)} AND workout_id < ${workout.workout_id}))
+      ORDER BY data DESC, order_index DESC, workout_id DESC LIMIT 1
+    `)[0];
+    if (!prev) return { from: null, esercizi: [] };
+    const rows = await sql`
+      SELECT x.exercise_id, x.nome, x.serie, x.ripetizioni, x.carico, x.recupero
+      FROM calendar_workout_exercises x
+      WHERE x.workout_id = ${prev.workout_id} AND x.saltato = TRUE
+        AND NOT EXISTS (SELECT 1 FROM calendar_workout_exercises r WHERE r.recupero_di = x.exercise_id)
+      ORDER BY x.order_index, x.exercise_id
+    `;
+    return { from: { workout_id: prev.workout_id, data: isoDay(prev.data), titolo: prev.titolo }, esercizi: rows };
+  } catch (error) {
+    if (/saltato|recupero_di/.test(String(error?.message))) return { from: null, esercizi: [] }; // migrazione non applicata
+    throw error;
+  }
+}
+
+const loadExerciseOwner = async (sql, id) => (await sql`
+  SELECT x.*, w.utenteid, w.coach_userid, w.titolo AS workout_titolo, w.tipo AS workout_tipo, w.workout_id AS w_id
+  FROM calendar_workout_exercises x JOIN calendar_workouts w ON w.workout_id = x.workout_id
+  WHERE x.exercise_id = ${id}
+`)[0];
+
+const canTouch = async (sql, user, row) => (user.ruolo === 'cliente'
+  ? row.utenteid === user.userId
+  : await assertCoachOwnsAthlete(sql, user.userId, row.utenteid));
+
+// PUT /calendar/exercises/:id/saltato { saltato: true|false }
+app.put('/exercises/:id{[0-9]+}/saltato', async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const body = await c.req.json().catch(() => ({}));
+  const row = await loadExerciseOwner(sql, id);
+  if (!row) return c.json({ message: 'Esercizio non trovato' }, 404);
+  if (!await canTouch(sql, user, row)) return c.json({ message: 'Accesso negato' }, 403);
+  const value = body.saltato === true;
+  try {
+    // gia' recuperato in una seduta successiva: non si puo' togliere il "saltato" (resterebbe un doppione)
+    if (!value && (await sql`SELECT 1 FROM calendar_workout_exercises WHERE recupero_di = ${id} LIMIT 1`).length) {
+      return c.json({ message: 'Questo esercizio è già stato recuperato nella scheda successiva: togli prima quello aggiunto.' }, 409);
+    }
+    const updated = await sql`
+      UPDATE calendar_workout_exercises SET saltato = ${value}, saltato_at = ${value ? new Date() : null}
+      WHERE exercise_id = ${id} RETURNING exercise_id, saltato, saltato_at
+    `;
+    return c.json(updated[0]);
+  } catch (error) {
+    if (/saltato/.test(String(error?.message))) return c.json({ message: 'Esercizi saltati non ancora attivi: va applicata la migrazione 20261217_esercizi_saltati.sql' }, 503);
+    throw error;
+  }
+});
+
+// POST /calendar/:id/recupera { exerciseId } — aggiunge a questa scheda di forza un esercizio saltato nella precedente
+app.post('/:id{[0-9]+}/recupera', async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const body = await c.req.json().catch(() => ({}));
+  const workout = (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${id}`)[0];
+  if (!workout) return c.json({ message: 'Workout non trovato' }, 404);
+  if (!await canTouch(sql, user, workout)) return c.json({ message: 'Accesso negato' }, 403);
+  // si puo' recuperare solo un esercizio saltato nella seduta di forza precedente, non altri
+  const { esercizi } = await skippedToRecover(sql, workout);
+  const source = esercizi.find((ex) => ex.exercise_id === Number(body.exerciseId));
+  if (!source) return c.json({ message: 'Puoi aggiungere solo un esercizio saltato nella scheda di forza precedente e non ancora recuperato.' }, 400);
+  const original = await loadExerciseOwner(sql, source.exercise_id);
+  const nextIndex = Number((await sql`SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM calendar_workout_exercises WHERE workout_id = ${id}`)[0]?.n || 0);
+  const inserted = await sql`
+    INSERT INTO calendar_workout_exercises (workout_id, nome, serie, ripetizioni, carico, recupero, note, video_url, order_index, riscaldamento, recupero_di)
+    VALUES (${id}, ${original.nome}, ${original.serie}, ${original.ripetizioni}, ${original.carico}, ${original.recupero}, ${original.note}, ${original.video_url}, ${nextIndex}, ${original.riscaldamento === true}, ${original.exercise_id})
+    RETURNING *
+  `;
+  await sql`UPDATE calendar_workouts SET updated_at = NOW() WHERE workout_id = ${id}`;
+  if (user.ruolo === 'cliente') {
+    const coachId = workout.coach_userid || await coachOf(sql, user.userId);
+    await notify(sql, coachId, {
+      tipo: 'esercizio_recuperato',
+      mittenteId: user.userId,
+      titolo: `${await userName(sql, user.userId)} ha recuperato "${original.nome}"`,
+      messaggio: `Saltato in "${original.workout_titolo}", aggiunto a "${workout.titolo}"`,
+      link: { screen: 'WorkoutDetail', params: { workoutId: id, athleteId: user.userId } },
+    });
+  }
+  return c.json(inserted[0], 201);
+});
+
+// DELETE /calendar/exercises/:id/recupero — toglie un esercizio aggiunto per recupero (torna recuperabile)
+app.delete('/exercises/:id{[0-9]+}/recupero', async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const row = await loadExerciseOwner(sql, id);
+  if (!row || !row.recupero_di) return c.json({ message: 'Esercizio di recupero non trovato' }, 404);
+  if (!await canTouch(sql, user, row)) return c.json({ message: 'Accesso negato' }, 403);
+  await sql`DELETE FROM calendar_workout_exercises WHERE exercise_id = ${id}`;
+  return c.json({ ok: true });
+});
+
 // GET /calendar/:id - full detail (exercises + feedback)
 // GET /calendar/exercise-history?nome=&utenteId=&before=YYYY-MM-DD&exclude=workoutId
 // Storico di un esercizio (per nome) nelle sedute precedenti: serie eseguite, carico massimo e volume.
@@ -1041,6 +1151,8 @@ app.get('/:id', async (c) => {
     report,
     streams,
     feedback: feedback[0] || null,
+    // esercizi saltati nella scheda di forza precedente che l'atleta puo' aggiungere a questa
+    da_recuperare: await skippedToRecover(sql, workout),
     endurance,
     scheda,
     // settimane successive della stessa giornata di scheda ancora da fare (per "applica anche alle successive")
@@ -1321,9 +1433,24 @@ async function replaceWorkoutExercises(sql, id, esercizi) {
             serie_eseguite_json = ${old.serie_eseguite_json || null} WHERE exercise_id = ${inserted[0].exercise_id}`;
         } catch { /* colonne non ancora migrate */ }
       }
+      // esercizio saltato / aggiunto per recupero: lo stato resta anche quando il coach modifica la scheda
+      if (old.saltato || old.recupero_di) {
+        try {
+          await sql`UPDATE calendar_workout_exercises SET saltato = ${old.saltato === true}, saltato_at = ${old.saltato_at || null},
+            recupero_di = ${old.recupero_di || null} WHERE exercise_id = ${inserted[0].exercise_id}`;
+        } catch { /* migrazione 20261217 non applicata */ }
+      }
     }
   }
   if (moves.length) {
+    // i recuperi fatti nella seduta successiva puntano al nuovo id dell'esercizio saltato
+    try {
+      await sql`
+        UPDATE calendar_workout_exercises r SET recupero_di = m.to_id
+        FROM jsonb_to_recordset(${JSON.stringify(moves.map((m) => ({ from_id: m.from, to_id: m.to })))}::jsonb) AS m(from_id int, to_id int)
+        WHERE r.recupero_di = m.from_id
+      `;
+    } catch { /* migrazione 20261217 non applicata */ }
     try {
       await sql`
         UPDATE esecuzioni_video v SET exercise_id = m.to_id
