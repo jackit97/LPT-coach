@@ -1,3 +1,4 @@
+import { seal, open } from './secretBox.js';
 import { parseBlocks, flattenBlocks, blockTitle, exerciseText } from './functional.js';
 // Garmin Connect Developer Program: OAuth2 PKCE, chiamate alle API e conversione degli allenamenti LPT
 // nel formato della Training API V2 (endurance e forza).
@@ -67,11 +68,11 @@ export function tokenColumns(data) {
 
 // Token di accesso valido per la connessione (rinnovato se scaduto; Garmin ruota anche il refresh token)
 export async function accessTokenFor(sql, env, connection) {
-  if (connection.access_token && new Date(connection.access_expires_at).getTime() > Date.now()) return connection.access_token;
+  if (connection.access_token && new Date(connection.access_expires_at).getTime() > Date.now()) return open(connection.access_token);
   if (!connection.refresh_token) throw new GarminError('Collegamento Garmin scaduto: ricollega l\'account dal Profilo', 401);
   let data;
   try {
-    data = await tokenRequest(env, { grant_type: 'refresh_token', refresh_token: connection.refresh_token });
+    data = await tokenRequest(env, { grant_type: 'refresh_token', refresh_token: await open(connection.refresh_token) });
   } catch (error) {
     if (error.status === 401) {
       await sql`UPDATE garmin_connections SET access_token = NULL, refresh_token = NULL, last_error = 'Collegamento scaduto: ricollega Garmin', updated_at = NOW() WHERE utenteid = ${connection.utenteid}`;
@@ -81,7 +82,7 @@ export async function accessTokenFor(sql, env, connection) {
   }
   const cols = tokenColumns(data);
   await sql`
-    UPDATE garmin_connections SET access_token = ${cols.access_token}, refresh_token = ${cols.refresh_token || connection.refresh_token},
+    UPDATE garmin_connections SET access_token = ${await seal(cols.access_token)}, refresh_token = ${cols.refresh_token ? await seal(cols.refresh_token) : connection.refresh_token},
       access_expires_at = ${cols.access_expires_at}, refresh_expires_at = COALESCE(${cols.refresh_expires_at}, refresh_expires_at), updated_at = NOW()
     WHERE utenteid = ${connection.utenteid}
   `;

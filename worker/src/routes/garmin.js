@@ -1,3 +1,4 @@
+import { seal } from '../lib/secretBox.js';
 import { Hono } from 'hono';
 import { db } from '../db.js';
 import { authenticate } from '../auth.js';
@@ -60,7 +61,7 @@ app.get('/callback', async (c) => {
     await sql`DELETE FROM garmin_connections WHERE garmin_user_id = ${garminUserId} AND utenteid <> ${stateRow.utenteid}`;
     await sql`
       INSERT INTO garmin_connections (utenteid, garmin_user_id, access_token, refresh_token, access_expires_at, refresh_expires_at, permissions, connected_at, updated_at, last_error)
-      VALUES (${stateRow.utenteid}, ${garminUserId}, ${cols.access_token}, ${cols.refresh_token}, ${cols.access_expires_at}, ${cols.refresh_expires_at},
+      VALUES (${stateRow.utenteid}, ${garminUserId}, ${await seal(cols.access_token)}, ${await seal(cols.refresh_token)}, ${cols.access_expires_at}, ${cols.refresh_expires_at},
               ${JSON.stringify(permissions)}, NOW(), NOW(), NULL)
       ON CONFLICT (utenteid) DO UPDATE SET garmin_user_id = EXCLUDED.garmin_user_id, access_token = EXCLUDED.access_token,
         refresh_token = EXCLUDED.refresh_token, access_expires_at = EXCLUDED.access_expires_at, refresh_expires_at = EXCLUDED.refresh_expires_at,
@@ -82,6 +83,9 @@ const PUSH_KINDS = {
 };
 
 app.post('/push/:kind', async (c) => {
+  // Garmin non firma le notifiche: con GARMIN_PUSH_SECRET impostato si accettano solo quelle che arrivano
+  // agli indirizzi configurati sul portale con ?k=<segreto> (chi non lo conosce non puo' scollegare atleti o inviare attivita' false)
+  if (c.env.GARMIN_PUSH_SECRET && c.req.query('k') !== c.env.GARMIN_PUSH_SECRET) return c.json({ message: 'Not found' }, 404);
   const kind = c.req.param('kind');
   const sql = db(c.env);
   const body = await c.req.json().catch(() => ({}));

@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, RefreshControl } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import CoachRequests from '../components/CoachRequests';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import LogStrengthDayModal from '../components/LogStrengthDayModal';
@@ -94,6 +95,7 @@ export default function AthleteHomeScreen({ navigation }) {
     >
       <Text style={styles.hello}>Ciao {String(user?.nome || '').split(' ')[0] || ''} 👋</Text>
       <Text style={styles.date}>{data?.oggi ? dayLabel(data.oggi) : ''}</Text>
+      <CoachRequests onChanged={load} />
 
       <Text style={styles.section}>Oggi</Text>
       {today.length ? today.map((workout) => (

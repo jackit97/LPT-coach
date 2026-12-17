@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { sign, verify } from 'hono/jwt';
 import { db } from '../db.js';
-import { authenticate, roleCheck } from '../auth.js';
+import { authenticate, roleCheck, jwtSecret } from '../auth.js';
 import { resolveTargetUserId, assertAccessToAthlete, assertCoachOwnsAthlete } from '../utils.js';
 import { notify, coachOf, userName, fmtDay } from '../lib/notify.js';
 
@@ -17,7 +17,7 @@ const POSES = ['fronte', 'lato', 'retro', 'altro'];
 const MAX_BYTES = 4 * 1024 * 1024;
 const PHOTO_TTL = 60 * 60 * 6;
 
-const secret = (env) => env.JWT_SECRET || 'dev-secret';
+const secret = (env) => jwtSecret(env);
 
 function base64ToBytes(b64) {
   const binary = atob(b64);

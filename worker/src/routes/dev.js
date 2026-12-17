@@ -3,6 +3,7 @@ import { db } from '../db.js';
 import { authenticate, roleCheck, verifyToken } from '../auth.js';
 import { notify } from '../lib/notify.js';
 import { todayIso } from '../lib/trainingLoad.js';
+import { limited, hit, clientIp } from '../lib/rateLimit.js';
 
 // Profilo developer: utilizzo dell'app (chi e' online, minuti), errori (server e app) e segnalazioni degli utenti.
 const app = new Hono();
@@ -16,9 +17,13 @@ app.post('/errors', async (c) => {
   let userId = null;
   const header = c.req.header('Authorization') || '';
   if (header.startsWith('Bearer ')) {
-    try { userId = (await verifyToken(header.slice(7), c.env.JWT_SECRET || 'dev-secret')).userId || null; } catch { userId = null; }
+    try { userId = (await verifyToken(header.slice(7), c.env)).userId || null; } catch { userId = null; }
   }
   if (!body.messaggio) return c.json({ ok: false }, 400);
+  // anche senza login: massimo 60 segnalazioni all'ora per indirizzo IP
+  const ipKey = `errors:ip:${clientIp(c)}`;
+  if (await limited(db(c.env), ipKey, { max: 60, minutes: 60 })) return c.json({ ok: false }, 429);
+  await hit(db(c.env), ipKey);
   try {
     await db(c.env)`
       INSERT INTO app_errors (origine, utenteid, percorso, messaggio, stack, user_agent, versione_app)

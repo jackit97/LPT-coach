@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { db } from '../db.js';
 import { authenticate, roleCheck } from '../auth.js';
-import { insertExercise } from '../lib/exerciseCatalog.js';
+import { insertExercise, canManageCatalogItem } from '../lib/exerciseCatalog.js';
+import { defaultCoachId } from '../lib/coachLink.js';
 
 const app = new Hono();
 app.use('*', authenticate());
@@ -19,7 +20,7 @@ app.get('/', roleCheck('personal_trainer'), async (c) => {
 });
 
 // Esercizio del catalogo da collegare: per id, oppure per nome (creato se non esiste)
-async function resolveExercise(sql, esercizioId, esercizioNome) {
+async function resolveExercise(sql, esercizioId, esercizioNome, userId = null) {
   if (esercizioId) {
     const rows = await sql`SELECT esercizioid, nomeesercizio FROM esercizifull WHERE esercizioid = ${Number(esercizioId)}`;
     return rows[0] || null;
@@ -28,7 +29,7 @@ async function resolveExercise(sql, esercizioId, esercizioNome) {
   if (!name) return null;
   const existing = await sql`SELECT esercizioid, nomeesercizio FROM esercizifull WHERE LOWER(TRIM(nomeesercizio)) = LOWER(${name}) LIMIT 1`;
   if (existing[0]) return existing[0];
-  return insertExercise(sql, name);
+  return insertExercise(sql, name, userId);
 }
 
 // POST /videos - coach adds a tutorial (external URL, e.g. YouTube/Vimeo/CDN link)
@@ -36,7 +37,7 @@ app.post('/', roleCheck('personal_trainer'), async (c) => {
   const user = c.get('user');
   const sql = db(c.env);
   const { titolo, descrizione, videourl, esercizioId, esercizioNome } = await c.req.json();
-  const exercise = await resolveExercise(sql, esercizioId, esercizioNome);
+  const exercise = await resolveExercise(sql, esercizioId, esercizioNome, user.userId);
   const title = String(titolo || exercise?.nomeesercizio || '').trim();
   if (!title || !videourl) return c.json({ message: 'Esercizio (o titolo) e link del video sono richiesti' }, 400);
 
@@ -52,8 +53,11 @@ app.post('/', roleCheck('personal_trainer'), async (c) => {
 app.put('/:id', roleCheck('personal_trainer'), async (c) => {
   const sql = db(c.env);
   const id = Number(c.req.param('id'));
+  const video = (await sql`SELECT creatodaid FROM videotutorial WHERE videoid = ${id}`)[0];
+  if (!video) return c.json({ message: 'Video non trovato' }, 404);
+  if (!await canManageCatalogItem(sql, c.env, c.get('user').userId, video.creatodaid, defaultCoachId)) return c.json({ message: 'Puoi modificare solo i video che hai caricato tu' }, 403);
   const body = await c.req.json();
-  const exercise = (body.esercizioId || body.esercizioNome) ? await resolveExercise(sql, body.esercizioId, body.esercizioNome) : null;
+  const exercise = (body.esercizioId || body.esercizioNome) ? await resolveExercise(sql, body.esercizioId, body.esercizioNome, c.get('user').userId) : null;
   const rows = await sql`
     UPDATE videotutorial SET
       titolo = COALESCE(${body.titolo || null}, titolo),
@@ -71,6 +75,9 @@ app.put('/:id', roleCheck('personal_trainer'), async (c) => {
 app.delete('/:id', roleCheck('personal_trainer'), async (c) => {
   const sql = db(c.env);
   const id = Number(c.req.param('id'));
+  const video = (await sql`SELECT creatodaid FROM videotutorial WHERE videoid = ${id}`)[0];
+  if (!video) return c.json({ message: 'Video non trovato' }, 404);
+  if (!await canManageCatalogItem(sql, c.env, c.get('user').userId, video.creatodaid, defaultCoachId)) return c.json({ message: 'Puoi eliminare solo i video che hai caricato tu' }, 403);
   await sql`DELETE FROM videotutorial WHERE videoid = ${id}`;
   return c.json({ message: 'Eliminato' });
 });

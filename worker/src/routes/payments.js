@@ -252,6 +252,9 @@ app.put('/:id', roleCheck('personal_trainer'), async (c) => {
   const sql = db(c.env);
   const id = Number(c.req.param('id'));
   const { importo, scadenza, causale, stato, datapagamento } = await c.req.json();
+  // solo i pagamenti dei propri atleti
+  const payment = (await sql`SELECT utenteid FROM pagamenti WHERE pagamentoid = ${id}`)[0];
+  if (!payment || !await assertCoachOwnsAthlete(sql, c.get('user').userId, payment.utenteid)) return c.json({ message: 'Pagamento non trovato' }, 404);
 
   const updated = await sql`
     UPDATE pagamenti SET
@@ -303,6 +306,8 @@ app.post('/:id{[0-9]+}/conferma-bonifico', roleCheck('personal_trainer'), async 
 app.delete('/:id', roleCheck('personal_trainer'), async (c) => {
   const sql = db(c.env);
   const id = Number(c.req.param('id'));
+  const payment = (await sql`SELECT utenteid FROM pagamenti WHERE pagamentoid = ${id}`)[0];
+  if (!payment || !await assertCoachOwnsAthlete(sql, c.get('user').userId, payment.utenteid)) return c.json({ message: 'Pagamento non trovato' }, 404);
   await sql`DELETE FROM pagamenti WHERE pagamentoid = ${id}`;
   return c.json({ message: 'Eliminato' });
 });

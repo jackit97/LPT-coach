@@ -1,7 +1,8 @@
+import { sealFields, openFields } from '../lib/secretBox.js';
 import { Hono } from 'hono';
 import { db } from '../db.js';
 import { sign, verify } from 'hono/jwt';
-import { authenticate } from '../auth.js';
+import { authenticate, jwtSecret } from '../auth.js';
 import { assertAccessToAthlete, resolveTargetUserId } from '../utils.js';
 import { mergeCandidates, mergeIntoPlanned } from '../lib/mergeActivity.js';
 import { isImportedOnly } from '../lib/trainingLoad.js';
@@ -42,7 +43,7 @@ async function saveConnection(sql, userId, tokenData, { clientId, clientSecret, 
   };
   await sql`
     INSERT INTO endurance_integrations (user_id, provider, connected, data_json, updated_at)
-    VALUES (${userId}, 'strava', 1, ${JSON.stringify(integrationData)}, NOW())
+    VALUES (${userId}, 'strava', 1, ${JSON.stringify(await sealFields(integrationData))}, NOW())
     ON CONFLICT (user_id, provider) DO UPDATE SET connected = 1, data_json = EXCLUDED.data_json, updated_at = NOW()
   `;
   const coachRows = await sql`SELECT pt_userid FROM pt_clienti WHERE cliente_userid = ${userId} AND attivo = 1 LIMIT 1`;
@@ -102,7 +103,7 @@ async function getValidAccessToken(sql, userId, integrationData, env) {
 
         await sql`
           UPDATE endurance_integrations
-          SET data_json = ${JSON.stringify(updatedData)}, updated_at = NOW()
+          SET data_json = ${JSON.stringify(await sealFields(updatedData))}, updated_at = NOW()
           WHERE user_id = ${userId} AND provider = 'strava'
         `;
         return { accessToken: access_token, integrationData: updatedData };
@@ -285,7 +286,7 @@ async function syncStravaActivities(sql, userId, accessToken, coachId, integrati
   const updatedData = { ...integrationData, last_sync: new Date().toISOString() };
   await sql`
     UPDATE endurance_integrations
-    SET data_json = ${JSON.stringify(updatedData)}, updated_at = NOW()
+    SET data_json = ${JSON.stringify(await sealFields(updatedData))}, updated_at = NOW()
     WHERE user_id = ${userId} AND provider = 'strava'
   `;
 
@@ -311,7 +312,7 @@ app.post('/authorize', async (c) => {
     platform,
     ruri: redirectUri,
     exp: Math.floor(Date.now() / 1000) + STATE_TTL_SECONDS,
-  }, c.env.JWT_SECRET || 'dev-secret');
+  }, jwtSecret(c.env));
   const params = new URLSearchParams({
     client_id: String(clientId),
     redirect_uri: redirectUri,
@@ -333,7 +334,7 @@ app.post('/oauth/callback', async (c) => {
   if (!code || !state) return c.json({ message: 'Parametri di autorizzazione mancanti' }, 400);
   let payload;
   try {
-    payload = await verify(state, c.env.JWT_SECRET || 'dev-secret', 'HS256');
+    payload = await verify(state, jwtSecret(c.env), 'HS256');
   } catch {
     return c.json({ message: 'Link di collegamento scaduto: riprova da LPT Coach.' }, 400);
   }
@@ -482,6 +483,7 @@ app.post('/sync', async (c) => {
 
   let integrationData = {};
   try { integrationData = JSON.parse(rows[0].data_json || '{}'); } catch {}
+  integrationData = await openFields(integrationData);
 
   const { accessToken, integrationData: freshData, expired } = await getValidAccessToken(sql, utenteId, integrationData, c.env);
 
@@ -527,7 +529,7 @@ app.post('/disconnect', async (c) => {
 
   await sql`
     UPDATE endurance_integrations
-    SET connected = 0, updated_at = NOW()
+    SET connected = 0, data_json = '{}', updated_at = NOW() -- i token non servono piu': non restano nel database
     WHERE user_id = ${user.userId} AND provider = 'strava'
   `;
 

@@ -24,11 +24,28 @@ import garminRoutes from './routes/garmin.js';
 import bodyRoutes from './routes/body.js';
 import { runGarminCron } from './lib/garminSync.js';
 import { isDbConfigured, DbNotConfiguredError, db } from './db.js';
+import { MissingSecretError } from './auth.js';
+import { configureSecretBox } from './lib/secretBox.js';
 
 const app = new Hono();
 
+// CORS: solo i siti dell'app (le app native non mandano Origin). CORS_ORIGIN = elenco separato da virgole;
+// "*" solo se scritto esplicitamente. Le anteprime di Cloudflare Pages (<hash>.lpt-coach.pages.dev) e localhost sono ammesse.
+function allowedOrigin(env) {
+  const list = String(env.CORS_ORIGIN || env.APP_URL || '').split(',').map((item) => item.trim().replace(/\/$/, '')).filter(Boolean);
+  if (list.includes('*')) return '*';
+  return (origin) => {
+    if (!origin) return null;
+    if (list.includes(origin)) return origin;
+    if (list.some((allowed) => { try { const host = new URL(allowed).host; return origin.startsWith('https://') && origin.endsWith(`.${host}`); } catch { return false; } })) return origin;
+    if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return origin;
+    return null;
+  };
+}
+
 app.use('*', async (c, next) => {
-  const middleware = cors({ origin: c.env.CORS_ORIGIN || '*', allowHeaders: ['Content-Type', 'Authorization', 'X-Filename', 'X-Timezone'], exposeHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length'], allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'] });
+  configureSecretBox(c.env);
+  const middleware = cors({ origin: allowedOrigin(c.env), allowHeaders: ['Content-Type', 'Authorization', 'X-Filename', 'X-Timezone'], exposeHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length'], allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'] });
   return middleware(c, next);
 });
 
@@ -60,7 +77,7 @@ app.route('/body', bodyRoutes);
 
 app.notFound((c) => c.json({ message: 'Not found' }, 404));
 app.onError((err, c) => {
-  if (err instanceof DbNotConfiguredError) {
+  if (err instanceof DbNotConfiguredError || err instanceof MissingSecretError) {
     return c.json({ message: err.message }, err.status);
   }
   console.error(err);
@@ -74,11 +91,13 @@ app.onError((err, c) => {
     const pending = Promise.resolve(save).catch(() => {});
     try { c.executionCtx.waitUntil(pending); } catch { /* fuori da Workers (sviluppo locale) */ }
   } catch { /* database non raggiungibile */ }
-  return c.json({ message: 'Server error', detail: err.message }, 500);
+  // nessun dettaglio interno al client (nomi di tabelle, query): il messaggio completo resta negli Errori del developer
+  return c.json({ message: 'Errore del server: riprova tra poco. Se continua, segnalalo dal Profilo.' }, 500);
 });
 
 // Cron facoltativo (oggi non attivo in wrangler.toml): attivita' Garmin in coda e settimana sul calendario Garmin
 async function scheduled(_event, env, ctx) {
+  configureSecretBox(env);
   if (!isDbConfigured(env)) return;
   ctx.waitUntil(runGarminCron(db(env), env).catch((error) => console.error('cron garmin', error?.message)));
 }

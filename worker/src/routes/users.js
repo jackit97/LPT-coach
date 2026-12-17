@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
 import { db } from '../db.js';
+import { requestCoachLink, defaultCoachId } from '../lib/coachLink.js';
+import { notify, userName as nameOf } from '../lib/notify.js';
 import { authenticate, roleCheck } from '../auth.js';
 import { sendVerificationEmail, PRIVACY_VERSION } from './auth.js';
 import { emailConfigured } from '../lib/mailer.js';
@@ -175,12 +177,14 @@ app.put('/me/profile', async (c) => {
   `;
   if (user.ruolo === 'cliente') {
     // Single-coach app: auto-attach the athlete to the (unique) coach once they save their profile
-    const coachRows = await sql`SELECT utenteid FROM utenti WHERE ruolo = 'personal_trainer' ORDER BY utenteid ASC LIMIT 1`;
-    if (coachRows[0]) {
+    // solo il coach predefinito dell'app (DEFAULT_COACH_EMAIL) e solo se l'atleta non ha gia' un coach
+    const coachId = await defaultCoachId(sql, c.env);
+    const hasCoach = await sql`SELECT 1 FROM pt_clienti WHERE cliente_userid = ${user.userId} AND attivo = 1 LIMIT 1`;
+    if (coachId && !hasCoach.length) {
       await sql`
         INSERT INTO pt_clienti (pt_userid, cliente_userid, attivo)
-        VALUES (${coachRows[0].utenteid}, ${user.userId}, 1)
-        ON CONFLICT (pt_userid, cliente_userid) DO UPDATE SET attivo = 1
+        VALUES (${coachId}, ${user.userId}, 1)
+        ON CONFLICT (pt_userid, cliente_userid) DO NOTHING
       `;
     }
   }
@@ -241,16 +245,17 @@ app.post('/clients/invite', roleCheck('personal_trainer'), async (c) => {
   const sql = db(c.env);
   const coach = (await sql`SELECT utenteid, TRIM(CONCAT_WS(' ', nome, cognome)) AS nome FROM utenti WHERE utenteid = ${user.userId}`)[0];
 
-  const found = await sql`SELECT utenteid, nome, email, ruolo, invito_token_hash, invito_accettato_at FROM utenti WHERE LOWER(TRIM(email)) = ${email} LIMIT 1`;
+  const found = await sql`SELECT utenteid, nome, email, ruolo, invito_token_hash, invito_accettato_at, invitato_da FROM utenti WHERE LOWER(TRIM(email)) = ${email} LIMIT 1`;
   let athlete = found[0];
   if (athlete && athlete.ruolo !== 'cliente') return c.json({ message: 'Questa email appartiene a un coach, non a un atleta' }, 400);
   if (athlete && !invitePending(athlete)) {
-    // atleta gia' registrato: basta collegarlo
-    await sql`
-      INSERT INTO pt_clienti (pt_userid, cliente_userid, attivo) VALUES (${user.userId}, ${athlete.utenteid}, 1)
-      ON CONFLICT (pt_userid, cliente_userid) DO UPDATE SET attivo = 1
-    `;
-    return c.json({ message: `${athlete.nome} ha già un account: l'ho aggiunto ai tuoi atleti`, utenteid: athlete.utenteid, giaRegistrato: true });
+    // atleta gia' registrato: serve il suo consenso, riceve una richiesta da accettare nell'app
+    const result = await requestCoachLink(sql, { coachId: user.userId, athlete });
+    if (result.status === 'gia_collegato') return c.json({ message: `${athlete.nome} è già tra i tuoi atleti`, utenteid: athlete.utenteid, giaRegistrato: true });
+    return c.json({ message: `${athlete.nome} ha già un account: gli ho mandato una richiesta, comparirà tra i tuoi atleti quando l'accetta`, utenteid: athlete.utenteid, giaRegistrato: true, richiestaInviata: true });
+  }
+  if (athlete && athlete.invitato_da && athlete.invitato_da !== user.userId) {
+    return c.json({ message: 'Questa email ha già un invito in corso da un altro coach' }, 409);
   }
   if (!athlete) {
     const inserted = await sql`
@@ -299,14 +304,56 @@ app.post('/clients', roleCheck('personal_trainer'), async (c) => {
   if (!athlete) return c.json({ message: 'Nessun account con questa email: l\'atleta deve prima registrarsi nell\'app' }, 404);
   if (athlete.ruolo !== 'cliente') return c.json({ message: 'Questa email appartiene a un coach, non a un atleta' }, 400);
 
-  const existing = await sql`SELECT attivo FROM pt_clienti WHERE pt_userid = ${user.userId} AND cliente_userid = ${athlete.utenteid}`;
-  if (existing[0]?.attivo === 1) return c.json({ message: `${athlete.nome} è già tra i tuoi atleti`, giaCollegato: true, utenteid: athlete.utenteid });
-  await sql`
-    INSERT INTO pt_clienti (pt_userid, cliente_userid, attivo)
-    VALUES (${user.userId}, ${athlete.utenteid}, 1)
-    ON CONFLICT (pt_userid, cliente_userid) DO UPDATE SET attivo = 1
-  `;
-  return c.json({ message: `${athlete.nome} aggiunto ai tuoi atleti`, utenteid: athlete.utenteid }, 201);
+  // serve il consenso dell'atleta: riceve una richiesta da accettare nell'app
+  const result = await requestCoachLink(sql, { coachId: user.userId, athlete });
+  if (result.status === 'gia_collegato') return c.json({ message: `${athlete.nome} è già tra i tuoi atleti`, giaCollegato: true, utenteid: athlete.utenteid });
+  if (result.status === 'non_attivo') return c.json({ message: 'Richieste di collegamento non ancora attive: va applicata la migrazione 20261217_sicurezza.sql' }, 503);
+  return c.json({ message: `Richiesta inviata a ${athlete.nome}: comparirà tra i tuoi atleti quando la accetta dall'app`, richiestaInviata: true, utenteid: athlete.utenteid }, 202);
+});
+
+// ---- Richieste di collegamento ricevute dall'atleta ----
+// GET /users/me/coach-requests
+app.get('/me/coach-requests', async (c) => {
+  const user = c.get('user');
+  if (user.ruolo !== 'cliente') return c.json([]);
+  try {
+    const rows = await db(c.env)`
+      SELECT pc.pt_userid AS coach_id, TRIM(CONCAT_WS(' ', u.nome, u.cognome)) AS coach_nome, pc.richiesta_at
+      FROM pt_clienti pc JOIN utenti u ON u.utenteid = pc.pt_userid
+      WHERE pc.cliente_userid = ${user.userId} AND pc.attivo = 0 AND pc.richiesta_at IS NOT NULL
+      ORDER BY pc.richiesta_at DESC
+    `;
+    return c.json(rows);
+  } catch (error) {
+    if (/richiesta_at/.test(String(error?.message))) return c.json([]);
+    throw error;
+  }
+});
+
+// POST /users/me/coach-requests/:coachId { accetta: true|false }
+app.post('/me/coach-requests/:coachId{[0-9]+}', async (c) => {
+  const user = c.get('user');
+  if (user.ruolo !== 'cliente') return c.json({ message: 'Solo l\'atleta risponde alle richieste' }, 403);
+  const coachId = Number(c.req.param('coachId'));
+  const { accetta } = await c.req.json().catch(() => ({}));
+  const sql = db(c.env);
+  const pending = (await sql`
+    SELECT 1 FROM pt_clienti WHERE pt_userid = ${coachId} AND cliente_userid = ${user.userId} AND attivo = 0 AND richiesta_at IS NOT NULL
+  `)[0];
+  if (!pending) return c.json({ message: 'Richiesta non trovata' }, 404);
+  if (accetta === true) {
+    await sql`UPDATE pt_clienti SET attivo = 1, richiesta_at = NULL WHERE pt_userid = ${coachId} AND cliente_userid = ${user.userId}`;
+  } else {
+    await sql`DELETE FROM pt_clienti WHERE pt_userid = ${coachId} AND cliente_userid = ${user.userId} AND attivo = 0`;
+  }
+  await notify(sql, coachId, {
+    tipo: 'richiesta_coach',
+    mittenteId: user.userId,
+    titolo: `${await nameOf(sql, user.userId)} ha ${accetta === true ? 'accettato' : 'rifiutato'} la tua richiesta`,
+    messaggio: accetta === true ? 'Ora è tra i tuoi atleti.' : null,
+    link: accetta === true ? { screen: 'Clients', params: {} } : null,
+  });
+  return c.json({ ok: true, accettata: accetta === true });
 });
 
 export default app;

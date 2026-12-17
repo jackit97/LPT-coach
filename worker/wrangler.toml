@@ -18,7 +18,10 @@ compatibility_flags = ["nodejs_compat"]
 #
 # vars below are non-secret defaults, override per environment as needed.
 [vars]
-CORS_ORIGIN = "*"
+# siti ammessi a chiamare il worker (anche le anteprime *.lpt-coach.pages.dev e localhost per lo sviluppo)
+CORS_ORIGIN = "https://lpt-coach.pages.dev"
+# coach a cui vengono collegati gli atleti che si registrano da soli
+DEFAULT_COACH_EMAIL = "filippocavallini.coach@gmail.com"
 DB_SCHEMA = "lptapp"
 APP_URL = "https://lpt-coach.pages.dev"
 # Email (verifica indirizzo + notifiche). Provider: "brevo" (consigliato, basta verificare l'indirizzo mittente)

@@ -16,17 +16,31 @@ export async function resyncExerciseSequence(sql) {
   `;
 }
 
-export async function insertExercise(sql, name) {
-  const insert = () => sql`
-    INSERT INTO esercizifull (nomeesercizio)
-    VALUES (${name})
-    RETURNING esercizioid, nomeesercizio
-  `;
+export async function insertExercise(sql, name, creatorId = null) {
+  // creato_da: chi puo' rinominarlo o eliminarlo (migrazione 20261217_sicurezza); senza colonna si inserisce come prima
+  let withCreator = !!creatorId;
+  const insert = () => (withCreator
+    ? sql`INSERT INTO esercizifull (nomeesercizio, creato_da) VALUES (${name}, ${creatorId}) RETURNING esercizioid, nomeesercizio`
+    : sql`INSERT INTO esercizifull (nomeesercizio) VALUES (${name}) RETURNING esercizioid, nomeesercizio`);
   try {
-    return (await insert())[0];
+    try {
+      return (await insert())[0];
+    } catch (error) {
+      if (!/creato_da/.test(String(error?.message))) throw error;
+      withCreator = false;
+      return (await insert())[0];
+    }
   } catch (error) {
     if (!isPkeyCollision(error)) throw error;
     await resyncExerciseSequence(sql);
     return (await insert())[0];
   }
+}
+
+// Catalogo condiviso tra i coach: modifica ed eliminazione solo a chi ha creato la voce;
+// le voci storiche senza autore restano del coach principale dell'app.
+export async function canManageCatalogItem(sql, env, userId, ownerId, defaultCoachId) {
+  if (ownerId) return Number(ownerId) === Number(userId);
+  const main = await defaultCoachId(sql, env);
+  return !main || Number(main) === Number(userId);
 }

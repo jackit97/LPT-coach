@@ -1,7 +1,17 @@
 import { Hono } from 'hono';
 import { db } from '../db.js';
 import { authenticate, roleCheck } from '../auth.js';
-import { insertExercise } from '../lib/exerciseCatalog.js';
+import { insertExercise, canManageCatalogItem } from '../lib/exerciseCatalog.js';
+import { defaultCoachId } from '../lib/coachLink.js';
+
+const exerciseOwner = async (sql, id) => {
+  try {
+    return (await sql`SELECT esercizioid, creato_da FROM esercizifull WHERE esercizioid = ${id}`)[0];
+  } catch (error) {
+    if (!/creato_da/.test(String(error?.message))) throw error;
+    return (await sql`SELECT esercizioid, NULL::int AS creato_da FROM esercizifull WHERE esercizioid = ${id}`)[0];
+  }
+};
 
 // Catalogo esercizi (tabella esercizifull): usato dagli editor, dalla libreria video e dalle schede.
 const app = new Hono();
@@ -51,7 +61,7 @@ app.post('/', roleCheck('personal_trainer'), async (c) => {
   const sql = db(c.env);
   const existing = await sql`SELECT esercizioid AS id, nomeesercizio AS nome FROM esercizifull WHERE LOWER(TRIM(nomeesercizio)) = LOWER(${name}) LIMIT 1`;
   if (existing[0]) return c.json({ ...existing[0], message: `"${existing[0].nome}" è già nel catalogo` }, 409);
-  const inserted = await insertExercise(sql, name);
+  const inserted = await insertExercise(sql, name, c.get('user').userId);
   return c.json({ id: inserted.esercizioid, nome: inserted.nomeesercizio }, 201);
 });
 
@@ -67,6 +77,8 @@ app.put('/:id{[0-9]+}', roleCheck('personal_trainer'), async (c) => {
   const sql = db(c.env);
   const current = await sql`SELECT nomeesercizio FROM esercizifull WHERE esercizioid = ${id}`;
   if (!current[0]) return c.json({ message: 'Esercizio non trovato' }, 404);
+  const owner = await exerciseOwner(sql, id);
+  if (!await canManageCatalogItem(sql, c.env, user.userId, owner?.creato_da, defaultCoachId)) return c.json({ message: 'Puoi rinominare solo gli esercizi che hai aggiunto tu' }, 403);
   const duplicate = await sql`SELECT esercizioid FROM esercizifull WHERE LOWER(TRIM(nomeesercizio)) = LOWER(${name}) AND esercizioid <> ${id} LIMIT 1`;
   if (duplicate[0]) return c.json({ message: `Esiste già un esercizio chiamato "${name}"` }, 409);
 
@@ -97,6 +109,9 @@ app.put('/:id{[0-9]+}', roleCheck('personal_trainer'), async (c) => {
 app.delete('/:id{[0-9]+}', roleCheck('personal_trainer'), async (c) => {
   const id = Number(c.req.param('id'));
   const sql = db(c.env);
+  const owner = await exerciseOwner(sql, id);
+  if (!owner) return c.json({ message: 'Esercizio non trovato' }, 404);
+  if (!await canManageCatalogItem(sql, c.env, c.get('user').userId, owner.creato_da, defaultCoachId)) return c.json({ message: 'Puoi eliminare solo gli esercizi che hai aggiunto tu' }, 403);
   await sql`UPDATE videotutorial SET esercizioid = NULL WHERE esercizioid = ${id}`;
   const deleted = await sql`DELETE FROM esercizifull WHERE esercizioid = ${id} RETURNING esercizioid`;
   if (!deleted[0]) return c.json({ message: 'Esercizio non trovato' }, 404);

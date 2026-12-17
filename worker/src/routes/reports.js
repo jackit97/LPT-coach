@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { sign, verify } from 'hono/jwt';
 import { db } from '../db.js';
-import { authenticate, roleCheck } from '../auth.js';
+import { authenticate, roleCheck, jwtSecret } from '../auth.js';
 import { assertAccessToAthlete } from '../utils.js';
 import { notify, coachOf, userName, fmtDay } from '../lib/notify.js';
 import { safeSets, exercisesFromFileSets } from '../lib/strengthAnalysis.js';
@@ -18,7 +18,7 @@ app.use('*', async (c, next) => (/\/execution\/\d+\/file$/.test(c.req.path) ? ne
 const MAX_VIDEO_BYTES = 90 * 1024 * 1024;
 const VIDEO_TTL = 60 * 60 * 6;
 const VIDEO_MIME = /^video\/(mp4|quicktime|webm|3gpp|3gpp2|x-m4v|mpeg|x-matroska)$/i;
-const secret = (env) => env.JWT_SECRET || 'dev-secret';
+const secret = (env) => jwtSecret(env);
 
 async function videoUrl(c, esecuzioneId, updatedAt) {
   const token = await sign({ eid: esecuzioneId, purpose: 'exec-video', exp: Math.floor(Date.now() / 1000) + VIDEO_TTL }, secret(c.env));

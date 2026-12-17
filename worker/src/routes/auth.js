@@ -1,9 +1,14 @@
 import { Hono } from 'hono';
 import bcrypt from 'bcryptjs';
 import { db } from '../db.js';
-import { signToken } from '../auth.js';
+import { signToken, forgetSession } from '../auth.js';
 import { appUrl, emailConfigured, emailLayout, newEmailToken, sendEmail, sha256 } from '../lib/mailer.js';
-import { invitePending } from '../lib/invites.js';
+import { invitePending, issueInvite } from '../lib/invites.js';
+import { limited, hit, clearHits, clientIp, tooManyResponse } from '../lib/rateLimit.js';
+
+// token di accesso con la versione dei token dell'utente (il reset della password la aumenta)
+const sessionToken = (env, user) => signToken({ userId: user.utenteid, ruolo: user.ruolo, tv: Number(user.token_version || 0) }, env);
+const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
 export const PRIVACY_VERSION = '2026-11';
 const EMAIL_TOKEN_HOURS = 48;
@@ -27,10 +32,10 @@ export async function sendVerificationEmail(c, sql, user) {
   return result.sent;
 }
 
-const htmlPage = (title, text, ok, env) => `<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head>
+const htmlPage = (title, text, ok, env) => `<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head>
 <body style="margin:0;font-family:Arial,Helvetica,sans-serif;background:#F2F4F7;display:flex;min-height:100vh;align-items:center;justify-content:center">
 <div style="background:#fff;border-radius:16px;padding:28px;max-width:420px;margin:16px;text-align:center">
-<div style="font-size:44px">${ok ? '✅' : '⚠️'}</div><h1 style="font-size:20px;color:#101828">${title}</h1><p style="color:#475467;line-height:22px">${text}</p>
+<div style="font-size:44px">${ok ? '✅' : '⚠️'}</div><h1 style="font-size:20px;color:#101828">${escapeHtml(title)}</h1><p style="color:#475467;line-height:22px">${escapeHtml(text)}</p>
 <a href="${appUrl(env)}" style="display:inline-block;margin-top:8px;background:#0B3D91;color:#fff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px">Apri LPT Coach</a>
 </div></body></html>`;
 
@@ -43,21 +48,30 @@ function isBcryptHash(str) {
 }
 
 app.post('/login', async (c) => {
-  const { email, password } = await c.req.json();
+  const body = await c.req.json().catch(() => ({}));
+  const email = String(body.email || '').trim();
+  const password = String(body.password || '');
   if (!email || !password) return c.json({ message: 'Email e password richiesti' }, 400);
 
   const sql = db(c.env);
-  const rows = await sql`SELECT * FROM utenti WHERE email = ${email} LIMIT 1`;
+  // massimo 10 tentativi sbagliati in 15 minuti per account e 50 per indirizzo IP
+  const emailKey = `login:email:${email.toLowerCase()}`;
+  const ipKey = `login:ip:${clientIp(c)}`;
+  if (await limited(sql, emailKey, { max: 10, minutes: 15 }) || await limited(sql, ipKey, { max: 50, minutes: 15 })) return tooManyResponse(c, 15);
+
+  const rows = await sql`SELECT * FROM utenti WHERE LOWER(TRIM(email)) = LOWER(${email}) ORDER BY utenteid LIMIT 1`;
   const user = rows[0];
-  if (!user) return c.json({ message: 'Invalid credentials' }, 401);
+  const wrong = async () => {
+    await hit(sql, emailKey, ipKey);
+    return c.json({ message: 'Email o password non corretti' }, 401);
+  };
+  if (!user) return wrong();
   if (invitePending(user)) return c.json({ message: 'Account non ancora attivato: apri il link di invito che ti ha mandato il coach per scegliere la password.' }, 401);
+  // solo password cifrate con bcrypt (nessun confronto in chiaro)
+  if (!isBcryptHash(user.passwordhash) || !bcrypt.compareSync(password, user.passwordhash)) return wrong();
+  await clearHits(sql, emailKey);
 
-  const valid = isBcryptHash(user.passwordhash)
-    ? bcrypt.compareSync(password, user.passwordhash)
-    : password === user.passwordhash;
-  if (!valid) return c.json({ message: 'Invalid credentials' }, 401);
-
-  const token = await signToken({ userId: user.utenteid, ruolo: user.ruolo }, c.env.JWT_SECRET || 'dev-secret');
+  const token = await sessionToken(c.env, user);
   return c.json({
     token,
     user: { id: user.utenteid, nome: user.nome, cognome: user.cognome || null, email: user.email, ruolo: user.ruolo },
@@ -95,20 +109,27 @@ app.post('/register', async (c) => {
   const ruolo = 'cliente';
 
   const sql = db(c.env);
+  const ipKey = `register:ip:${clientIp(c)}`;
+  if (await limited(sql, ipKey, { max: 10, minutes: 60 })) return tooManyResponse(c, 60);
+  await hit(sql, ipKey);
   const exists = await sql`SELECT * FROM utenti WHERE LOWER(TRIM(email)) = ${email.toLowerCase()} LIMIT 1`;
   if (exists.length && invitePending(exists[0]) && exists[0].ruolo === 'cliente') {
-    // invitato dal coach ma si registra da solo: completa l'account gia' creato (resta collegato al coach)
+    // invito del coach ancora da attivare: l'account si attiva solo dal link arrivato a quell'indirizzo,
+    // altrimenti chi conosce l'email potrebbe prendersi l'account (gia' collegato al coach)
     const pending = exists[0];
-    await sql`
-      UPDATE utenti SET nome = ${nome}, cognome = ${cognome}, passwordhash = ${bcrypt.hashSync(password, 10)},
-        privacy_accettata_at = NOW(), privacy_versione = ${PRIVACY_VERSION}, consenso_salute_at = NOW(),
-        invito_token_hash = NULL, invito_scadenza = NULL, invito_accettato_at = NOW()
-      WHERE utenteid = ${pending.utenteid}
-    `;
+    const coach = pending.invitato_da
+      ? (await sql`SELECT utenteid, TRIM(CONCAT_WS(' ', nome, cognome)) AS nome FROM utenti WHERE utenteid = ${pending.invitato_da}`)[0]
+      : null;
     let emailSent = false;
-    try { emailSent = await sendVerificationEmail(c, sql, { utenteid: pending.utenteid, nome, email: pending.email }); } catch (error) { console.error('Verifica email non inviata:', error?.message); }
-    const token = await signToken({ userId: pending.utenteid, ruolo: 'cliente' }, c.env.JWT_SECRET || 'dev-secret');
-    return c.json({ user: { id: pending.utenteid, nome, cognome, email: pending.email, ruolo: 'cliente' }, token, emailVerificaInviata: emailSent });
+    if (coach) {
+      try { emailSent = (await issueInvite(c.env, sql, { athlete: pending, coach })).emailSent; } catch (error) { console.error('Invito non reinviato:', error?.message); }
+    }
+    return c.json({
+      message: emailSent
+        ? 'Per questa email c\'è un invito del coach: ti abbiamo mandato di nuovo il link per attivare l\'account. Aprilo dalla tua casella email.'
+        : 'Per questa email c\'è un invito del coach da attivare: usa il link che ti ha mandato.',
+      invitoInAttesa: true,
+    }, 409);
   }
   if (exists.length) return c.json({ message: 'Email già registrata' }, 400);
 
@@ -121,7 +142,7 @@ app.post('/register', async (c) => {
   const userId = inserted[0].utenteid;
   let emailSent = false;
   try { emailSent = await sendVerificationEmail(c, sql, { utenteid: userId, nome, email }); } catch (error) { console.error('Verifica email non inviata:', error?.message); }
-  const token = await signToken({ userId, ruolo }, c.env.JWT_SECRET || 'dev-secret');
+  const token = await sessionToken(c.env, { utenteid: userId, ruolo, token_version: 0 });
   return c.json({ user: { id: userId, nome, cognome, email, ruolo }, token, emailVerificaInviata: emailSent });
 });
 
@@ -169,7 +190,7 @@ app.post('/invite/accept', async (c) => {
       invito_token_hash = NULL, invito_scadenza = NULL, invito_accettato_at = NOW()
     WHERE utenteid = ${invite.utenteid}
   `;
-  const token = await signToken({ userId: invite.utenteid, ruolo: 'cliente' }, c.env.JWT_SECRET || 'dev-secret');
+  const token = await sessionToken(c.env, { ...invite, ruolo: 'cliente' });
   return c.json({ token, user: { id: invite.utenteid, nome, cognome, email: invite.email, ruolo: 'cliente' } });
 });
 
@@ -193,6 +214,9 @@ app.post('/forgot', async (c) => {
   if (!email || !email.includes('@')) return c.json({ message: 'Scrivi l\'email del tuo account' }, 400);
   if (!emailConfigured(c.env)) return c.json({ message: 'Il recupero via email non è disponibile al momento: chiedi al tuo coach di aiutarti.' }, 503);
   const sql = db(c.env);
+  const ipKey = `forgot:ip:${clientIp(c)}`;
+  if (await limited(sql, ipKey, { max: 10, minutes: 60 })) return tooManyResponse(c, 60);
+  await hit(sql, ipKey);
   const rows = await sql`SELECT * FROM utenti WHERE LOWER(email) = LOWER(${email}) ORDER BY utenteid LIMIT 1`;
   const user = rows[0];
   // account non ancora attivato: serve il link di invito del coach, non il reset
@@ -240,7 +264,16 @@ app.post('/reset', async (c) => {
       email_verificata = TRUE, email_verificata_at = COALESCE(email_verificata_at, NOW())
     WHERE utenteid = ${user.utenteid}
   `;
-  const token = await signToken({ userId: user.utenteid, ruolo: user.ruolo }, c.env.JWT_SECRET || 'dev-secret');
+  // nuova password: tutte le sessioni aperte (anche di chi avesse rubato un token) smettono di valere
+  let tokenVersion = 0;
+  try {
+    tokenVersion = (await sql`UPDATE utenti SET token_version = COALESCE(token_version, 0) + 1 WHERE utenteid = ${user.utenteid} RETURNING token_version`)[0]?.token_version || 0;
+  } catch (error) {
+    if (!/token_version/.test(String(error?.message))) throw error;
+  }
+  forgetSession(user.utenteid);
+  await clearHits(sql, `login:email:${String(user.email).toLowerCase()}`);
+  const token = await sessionToken(c.env, { ...user, token_version: tokenVersion });
   return c.json({ token, user: { id: user.utenteid, nome: user.nome, cognome: user.cognome || null, email: user.email, ruolo: user.ruolo } });
 });
 

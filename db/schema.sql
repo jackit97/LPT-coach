@@ -925,3 +925,14 @@ CREATE TABLE IF NOT EXISTS lptapp.diet_messages (
 CREATE INDEX IF NOT EXISTS idx_diet_messages_dieta ON lptapp.diet_messages (dietaid, created_at);
 ALTER TABLE lptapp.diete ADD COLUMN IF NOT EXISTS feedback_letto_coach_at TIMESTAMPTZ;
 ALTER TABLE lptapp.diete ADD COLUMN IF NOT EXISTS feedback_letto_atleta_at TIMESTAMPTZ;
+
+-- Correzioni di sicurezza (vedi db/migrations/20261217_sicurezza.sql)
+CREATE TABLE IF NOT EXISTS lptapp.auth_attempts (
+  attempt_id BIGSERIAL PRIMARY KEY,
+  chiave VARCHAR(200) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_chiave ON lptapp.auth_attempts (chiave, created_at);
+ALTER TABLE lptapp.utenti ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 0;
+ALTER TABLE lptapp.pt_clienti ADD COLUMN IF NOT EXISTS richiesta_at TIMESTAMPTZ;
+ALTER TABLE lptapp.esercizifull ADD COLUMN IF NOT EXISTS creato_da INT REFERENCES lptapp.utenti(utenteid) ON DELETE SET NULL;

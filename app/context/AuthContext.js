@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
-import api, { TOKEN_KEY } from '../api/client';
+import api, { TOKEN_KEY, setOnSessionExpired } from '../api/client';
 
 const AuthContext = createContext(null);
 
@@ -110,6 +110,8 @@ export function AuthProvider({ children }) {
     setAccount(null);
     setProfileComplete(true);
   }, []);
+  // il server ha chiuso la sessione (password cambiata, account eliminato): si torna all'accesso
+  useEffect(() => { setOnSessionExpired(() => { logout(); }); return () => setOnSessionExpired(null); }, [logout]);
 
   const value = useMemo(() => ({
     user, loading, login, register, acceptInvite, resetPassword, logout, isCoach: user?.ruolo === 'personal_trainer',

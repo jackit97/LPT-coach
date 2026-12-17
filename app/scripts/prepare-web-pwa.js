@@ -36,17 +36,52 @@ let indexHtml = fs.readFileSync(htmlPath, 'utf8');
 indexHtml = indexHtml.replace(/<meta name="app-version"[^>]*>\s*/g, '').replace('</head>', `  <meta name="app-version" content="${BUILD_ID}" />\n</head>`);
 fs.writeFileSync(htmlPath, indexHtml);
 
-// Cloudflare Pages: niente cache per i file che decidono l'aggiornamento
-const headersPath = path.join(__dirname, '..', 'dist', '_headers');
-const headerRules = `/sw.js\n  Cache-Control: no-cache\n/version.json\n  Cache-Control: no-store\n/index.html\n  Cache-Control: no-cache\n/\n  Cache-Control: no-cache\n`;
-fs.writeFileSync(headersPath, `${fs.existsSync(headersPath) ? `${fs.readFileSync(headersPath, 'utf8')}\n` : ''}${headerRules}`);
-console.log(`Build PWA ${BUILD_ID}`);
 // Pagina di ritorno OAuth Strava: inserisce l'URL del Worker usato dalla build.
 const callbackPath = path.join(__dirname, '..', 'dist', 'strava-callback.html');
 if (fs.existsSync(callbackPath)) {
   const apiBase = process.env.EXPO_PUBLIC_API_BASE || 'https://lpt-worker.gc-jack1997.workers.dev';
   fs.writeFileSync(callbackPath, fs.readFileSync(callbackPath, 'utf8').replace('__API_BASE__', apiBase));
 }
+// impronta (sha256) dello script dentro la pagina di ritorno da Strava, ammesso dalla Content-Security-Policy
+const crypto = require('node:crypto');
+const inlineHashes = [];
+if (fs.existsSync(callbackPath)) {
+  for (const match of fs.readFileSync(callbackPath, 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    inlineHashes.push(`'sha256-${crypto.createHash('sha256').update(match[1]).digest('base64')}'`);
+  }
+}
+
+// Cloudflare Pages: niente cache per i file che decidono l'aggiornamento
+const headersPath = path.join(__dirname, '..', 'dist', '_headers');
+// Header di sicurezza: l'app carica script solo da se stessa, parla solo con il worker, non puo' essere
+// messa dentro un iframe di altri siti (clickjacking) e il browser usa sempre HTTPS.
+const apiOrigin = new URL(process.env.EXPO_PUBLIC_API_BASE || 'https://lpt-worker.gc-jack1997.workers.dev').origin;
+const csp = [
+  "default-src 'self'",
+  `script-src 'self' ${inlineHashes.join(' ')}`.trim(),
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' blob: https:",
+  "font-src 'self' data:",
+  `connect-src 'self' ${apiOrigin} blob: data:`,
+  'frame-src https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com https://iframe.videodelivery.net https://iframe.mediadelivery.net',
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+const securityHeaders = [
+  `  Content-Security-Policy: ${csp}`,
+  '  Strict-Transport-Security: max-age=31536000',
+  '  X-Content-Type-Options: nosniff',
+  '  X-Frame-Options: DENY',
+  '  Referrer-Policy: strict-origin-when-cross-origin',
+  '  Permissions-Policy: geolocation=(), microphone=(), payment=()',
+].join('\n');
+const headerRules = `/*\n${securityHeaders}\n/sw.js\n  Cache-Control: no-cache\n/version.json\n  Cache-Control: no-store\n/index.html\n  Cache-Control: no-cache\n/\n  Cache-Control: no-cache\n`;
+fs.writeFileSync(headersPath, `${fs.existsSync(headersPath) ? `${fs.readFileSync(headersPath, 'utf8')}\n` : ''}${headerRules}`);
+console.log(`Build PWA ${BUILD_ID}`);
 
 // Cloudflare Pages non pubblica le cartelle chiamate "node_modules": Expo esporta li' i font delle icone
 // (dist/assets/node_modules/@expo/vector-icons/...), quindi in produzione le icone diventavano rettangoli
