@@ -81,6 +81,9 @@ export default function DietsScreen({ navigation }) {
                   <Text style={styles.cardTitle} numberOfLines={1}>{item.nome || 'Dieta'}</Text>
                   <Text style={[styles.status, { color: status.color, backgroundColor: status.bg }]}>{status.label}</Text>
                 </View>
+                {item.feedback_da_leggere > 0 && (
+                  <Text style={styles.newMsg}>● {item.feedback_da_leggere === 1 ? (isCoach ? 'Nuovo messaggio dall\'atleta' : 'Nuova risposta dal coach') : `${item.feedback_da_leggere} nuovi messaggi`}</Text>
+                )}
                 <Text style={typography.caption}>{fmtDate(item.datainizio)} → {fmtDate(item.datafine)}</Text>
                 {status.progress !== null && (
                   <View style={styles.track}><View style={[styles.fill, { width: `${Math.round(status.progress * 100)}%`, backgroundColor: status.color }]} /></View>
@@ -109,6 +112,7 @@ export default function DietsScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
+  newMsg: { color: colors.primary, fontWeight: '800', fontSize: 12, marginBottom: 4 },
   screen: { flex: 1, backgroundColor: colors.bg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.md },
   card: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 4, borderLeftColor: '#DB2777', padding: spacing.md, marginBottom: spacing.sm, maxWidth: 1000, width: '100%', alignSelf: 'center' },

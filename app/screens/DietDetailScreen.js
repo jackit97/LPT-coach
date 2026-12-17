@@ -1,9 +1,11 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Pressable, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import MealIcon from '../components/MealIcon';
+import ChatThread from '../components/ChatThread';
+import { Ionicons } from '@expo/vector-icons';
 import MacroSummary, { MacroSplitBar } from '../components/MacroSummary';
 import { colors, spacing, radius, typography } from '../theme';
 import { openPrintView, closePrintView } from '../utils/printView';
@@ -16,6 +18,9 @@ const todayDay = () => WEEK_DAYS[(new Date().getDay() + 6) % 7];
 export default function DietDetailScreen({ route, navigation }) {
   const { dietId } = route.params;
   const { isCoach } = useAuth();
+  // pulsante in alto che porta ai feedback in fondo alla pagina
+  const scrollRef = useRef(null);
+  const [feedbackY, setFeedbackY] = useState(0);
   const [diet, setDiet] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeDay, setActiveDay] = useState(todayDay());
@@ -75,7 +80,7 @@ export default function DietDetailScreen({ route, navigation }) {
   const dayMeals = meals.filter((meal) => meal.giorno_settimana === activeDay).sort((a, b) => MEAL_TYPES.indexOf(a.tipopasto) - MEAL_TYPES.indexOf(b.tipopasto));
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+    <ScrollView ref={scrollRef} style={styles.screen} contentContainerStyle={styles.content}>
       <View style={styles.panel}>
         <View style={styles.titleRow}>
           <Text style={styles.title}>{diet.nome || 'Dieta'}</Text>
@@ -86,6 +91,10 @@ export default function DietDetailScreen({ route, navigation }) {
         {!!diet.notegenerali && <Text style={styles.paragraph}>{diet.notegenerali}</Text>}
         <View style={styles.actionsRow}>
           <Pressable style={styles.outlineBtn} onPress={downloadPdf}><Text style={styles.outlineBtnText}>⇩ Scarica PDF</Text></Pressable>
+          <Pressable style={[styles.outlineBtn, styles.feedbackBtn]} onPress={() => scrollRef.current?.scrollTo({ y: Math.max(0, feedbackY - spacing.md), animated: true })}>
+            <Ionicons name="chatbubbles-outline" size={14} color={colors.primary} />
+            <Text style={[styles.outlineBtnText, { color: colors.primary }]}>{isCoach ? 'Feedback atleta' : 'Scrivi al coach'}</Text>
+          </Pressable>
           {isCoach && <Pressable style={styles.outlineBtn} onPress={() => navigation.navigate('DietEditor', { dietId })}><Text style={styles.outlineBtnText}>✎ Modifica</Text></Pressable>}
           {isCoach && <Pressable style={[styles.outlineBtn, styles.dangerBtn]} onPress={deleteDiet}><Text style={[styles.outlineBtnText, { color: colors.danger }]}>Elimina</Text></Pressable>}
         </View>
@@ -140,11 +149,48 @@ export default function DietDetailScreen({ route, navigation }) {
         })}
         {!dayMeals.length && <Text style={styles.empty}>Nessun pasto previsto per {activeDay}.</Text>}
       </View>
+
+      {/* feedback e domande sulla dieta: l'atleta scrive al coach, il coach risponde (e se serve modifica la dieta) */}
+      <View style={styles.feedbackCard} onLayout={(event) => setFeedbackY(event.nativeEvent.layout.y)}>
+        <View style={styles.feedbackHead}>
+          <Ionicons name="chatbubbles-outline" size={18} color={colors.primary} />
+          <Text style={styles.feedbackTitle}>Feedback e domande</Text>
+        </View>
+        <Text style={styles.feedbackIntro}>
+          {isCoach
+            ? 'Qui l\'atleta ti scrive come si trova con la dieta o ti fa domande: rispondi e, se serve, modifica la dieta.'
+            : 'Come ti trovi con questa dieta? Fame, energia, digestione, pasti difficili da seguire o dubbi: scrivilo qui, il coach riceve una notifica e può rispondere o modificare la dieta.'}
+        </Text>
+        <ChatThread
+          reloadKey={`diet-${dietId}`}
+          load={async () => {
+            const { data } = await api.get(`/diets/${dietId}/messages`);
+            return {
+              messages: (data.messages || []).map((message) => ({
+                key: message.message_id,
+                mine: isCoach ? message.da_coach : !message.da_coach,
+                author: message.da_coach ? (isCoach ? 'Tu' : 'Coach') : (isCoach ? 'Atleta' : 'Tu'),
+                testo: message.testo,
+                created_at: message.created_at,
+              })),
+              otherReadAt: isCoach ? data.feedback_letto_atleta_at : data.feedback_letto_coach_at,
+            };
+          }}
+          send={(testo) => api.post(`/diets/${dietId}/messages`, { testo })}
+          placeholder={isCoach ? 'Rispondi all\'atleta' : 'Scrivi al coach'}
+          emptyText={isCoach ? 'L\'atleta non ha ancora scritto nulla su questa dieta.' : 'Nessun messaggio ancora.'}
+        />
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  feedbackBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  feedbackCard: { marginTop: spacing.lg, padding: spacing.md, borderRadius: radius.lg || radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  feedbackHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  feedbackTitle: { fontSize: 16, fontWeight: '800', color: colors.text },
+  feedbackIntro: { fontSize: 13, color: colors.textMuted, lineHeight: 19, marginTop: 4, marginBottom: spacing.sm },
   kcalHiddenNote: { fontSize: 12, color: '#B45309', marginTop: 4, fontWeight: '600' },
   screen: { flex: 1, backgroundColor: colors.bg },
   content: { padding: spacing.md, paddingBottom: 60, maxWidth: 1000, width: '100%', alignSelf: 'center' },

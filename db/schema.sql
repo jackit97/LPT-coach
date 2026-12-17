@@ -912,3 +912,16 @@ ALTER TABLE lptapp.calendar_workout_exercises ADD COLUMN IF NOT EXISTS saltato_a
 -- esercizio aggiunto dall'atleta per recuperarne uno saltato (exercise_id dell'originale)
 ALTER TABLE lptapp.calendar_workout_exercises ADD COLUMN IF NOT EXISTS recupero_di INT;
 CREATE INDEX IF NOT EXISTS idx_cwe_recupero_di ON lptapp.calendar_workout_exercises (recupero_di) WHERE recupero_di IS NOT NULL;
+
+-- Feedback e domande sulla dieta (chat atleta-coach per dieta)
+CREATE TABLE IF NOT EXISTS lptapp.diet_messages (
+  message_id SERIAL PRIMARY KEY,
+  dietaid INT NOT NULL REFERENCES lptapp.diete(dietaid) ON DELETE CASCADE,
+  autore_id INT REFERENCES lptapp.utenti(utenteid) ON DELETE SET NULL,
+  da_coach BOOLEAN NOT NULL DEFAULT FALSE,
+  testo TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_diet_messages_dieta ON lptapp.diet_messages (dietaid, created_at);
+ALTER TABLE lptapp.diete ADD COLUMN IF NOT EXISTS feedback_letto_coach_at TIMESTAMPTZ;
+ALTER TABLE lptapp.diete ADD COLUMN IF NOT EXISTS feedback_letto_atleta_at TIMESTAMPTZ;

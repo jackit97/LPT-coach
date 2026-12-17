@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { db } from '../db.js';
 import { authenticate, roleCheck } from '../auth.js';
 import { resolveTargetUserId, assertAccessToAthlete } from '../utils.js';
-import { notify, fmtDay } from '../lib/notify.js';
+import { notify, fmtDay, coachOf, userName } from '../lib/notify.js';
 
 const app = new Hono();
 app.use('*', authenticate());
@@ -150,7 +150,103 @@ app.get('/', async (c) => {
   const rows = await sql`
     SELECT * FROM diete WHERE utenteid = ${utenteId} ORDER BY datainizio DESC NULLS LAST, dietaid DESC
   `;
-  return c.json(rows.map((row) => (hideKcal(user, row) ? withoutKcal(row) : row)));
+  const unread = await unreadDietMessages(sql, user, rows.map((row) => row.dietaid));
+  return c.json(rows.map((row) => ({ ...(hideKcal(user, row) ? withoutKcal(row) : row), feedback_da_leggere: unread[row.dietaid] || 0 })));
+});
+
+// ---- Feedback e domande sulla dieta: chat atleta-coach per ogni dieta ----
+
+// messaggi dell'altra parte non ancora letti, per dieta
+async function unreadDietMessages(sql, user, ids) {
+  if (!ids.length) return {};
+  const fromCoach = user.ruolo === 'cliente';
+  try {
+    // l'atleta conta i messaggi del coach dopo la sua ultima lettura, il coach quelli dell'atleta
+    const rows = await sql`
+      SELECT m.dietaid, COUNT(*)::int AS n FROM diet_messages m JOIN diete d ON d.dietaid = m.dietaid
+      WHERE m.dietaid = ANY(${ids}) AND m.da_coach = ${fromCoach}
+        AND m.created_at > COALESCE(CASE WHEN ${fromCoach} THEN d.feedback_letto_atleta_at ELSE d.feedback_letto_coach_at END, 'epoch'::timestamptz)
+      GROUP BY m.dietaid
+    `;
+    return Object.fromEntries(rows.map((row) => [row.dietaid, row.n]));
+  } catch (error) {
+    if (/diet_messages|feedback_letto/.test(String(error?.message))) return {}; // migrazione non applicata
+    throw error;
+  }
+}
+
+async function dietForChat(sql, user, id) {
+  const diet = (await sql`SELECT dietaid, utenteid, nome FROM diete WHERE dietaid = ${id}`)[0];
+  if (!diet || !await assertAccessToAthlete(sql, user, diet.utenteid)) return null;
+  return diet;
+}
+const chatMissing = (error) => /diet_messages|feedback_letto/.test(String(error?.message));
+
+// GET /diets/:id/messages — aprire la chat segna come letti i messaggi dell'altra parte
+app.get('/:id{[0-9]+}/messages', async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const diet = await dietForChat(sql, user, Number(c.req.param('id')));
+  if (!diet) return c.json({ message: 'Dieta non trovata' }, 404);
+  try {
+    const messages = await sql`
+      SELECT message_id, da_coach, testo, created_at FROM diet_messages WHERE dietaid = ${diet.dietaid}
+      ORDER BY created_at ASC, message_id ASC
+    `;
+    const read = user.ruolo === 'cliente'
+      ? await sql`UPDATE diete SET feedback_letto_atleta_at = NOW() WHERE dietaid = ${diet.dietaid} RETURNING feedback_letto_coach_at, feedback_letto_atleta_at`
+      : await sql`UPDATE diete SET feedback_letto_coach_at = NOW() WHERE dietaid = ${diet.dietaid} RETURNING feedback_letto_coach_at, feedback_letto_atleta_at`;
+    return c.json({ messages, ...read[0] });
+  } catch (error) {
+    if (chatMissing(error)) return c.json({ message: 'Feedback sulla dieta non ancora attivi: va applicata la migrazione 20261217_dieta_feedback.sql' }, 503);
+    throw error;
+  }
+});
+
+// POST /diets/:id/messages { testo } — feedback/domanda dell'atleta o risposta del coach; l'altra parte riceve una notifica
+app.post('/:id{[0-9]+}/messages', async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const diet = await dietForChat(sql, user, Number(c.req.param('id')));
+  if (!diet) return c.json({ message: 'Dieta non trovata' }, 404);
+  const { testo } = await c.req.json().catch(() => ({}));
+  const text = String(testo ?? '').trim().slice(0, 4000);
+  if (!text) return c.json({ message: 'Scrivi un messaggio' }, 400);
+  const fromCoach = user.ruolo !== 'cliente';
+  let message;
+  try {
+    message = (await sql`
+      INSERT INTO diet_messages (dietaid, autore_id, da_coach, testo) VALUES (${diet.dietaid}, ${user.userId}, ${fromCoach}, ${text})
+      RETURNING message_id, da_coach, testo, created_at
+    `)[0];
+    if (fromCoach) await sql`UPDATE diete SET feedback_letto_coach_at = NOW() WHERE dietaid = ${diet.dietaid}`;
+    else await sql`UPDATE diete SET feedback_letto_atleta_at = NOW() WHERE dietaid = ${diet.dietaid}`;
+  } catch (error) {
+    if (chatMissing(error)) return c.json({ message: 'Feedback sulla dieta non ancora attivi: va applicata la migrazione 20261217_dieta_feedback.sql' }, 503);
+    throw error;
+  }
+  const dietName = diet.nome || 'la dieta';
+  if (fromCoach) {
+    await notify(sql, diet.utenteid, {
+      tipo: 'dieta_feedback',
+      mittenteId: user.userId,
+      titolo: `Il coach ti ha risposto su "${dietName}"`,
+      messaggio: text.slice(0, 160),
+      link: { screen: 'DietDetail', params: { dietId: diet.dietaid } },
+    });
+  } else {
+    const coachId = await coachOf(sql, diet.utenteid);
+    if (coachId) {
+      await notify(sql, coachId, {
+        tipo: 'dieta_feedback',
+        mittenteId: user.userId,
+        titolo: `${await userName(sql, user.userId)} ha scritto sulla dieta "${dietName}"`,
+        messaggio: text.slice(0, 160),
+        link: { screen: 'DietDetail', params: { dietId: diet.dietaid, athleteId: diet.utenteid } },
+      });
+    }
+  }
+  return c.json(message, 201);
 });
 
 // GET /diets/:id - diet + meals
