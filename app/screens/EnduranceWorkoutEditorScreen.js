@@ -380,6 +380,28 @@ export default function EnduranceWorkoutEditorScreen({ route, navigation }) {
     setBlocks((curr) => [...curr.slice(0, index + 1), copy, ...curr.slice(index + 1)]);
   };
 
+  // sposta un blocco su/giu' (es. il recupero in mezzo a due serie di ripetute)
+  const moveBlock = (index, dir) => {
+    setBlocks((curr) => {
+      const to = index + dir;
+      if (to < 0 || to >= curr.length) return curr;
+      const next = [...curr];
+      [next[index], next[to]] = [next[to], next[index]];
+      return next;
+    });
+  };
+
+  const moveStep = (blockIndex, stepIndex, dir) => {
+    setBlocks((curr) => curr.map((b, bi) => {
+      if (bi !== blockIndex) return b;
+      const to = stepIndex + dir;
+      if (to < 0 || to >= b.steps.length) return b;
+      const steps = [...b.steps];
+      [steps[stepIndex], steps[to]] = [steps[to], steps[stepIndex]];
+      return { ...b, steps };
+    }));
+  };
+
   const removeBlock = (index) => {
     if (blocks.length <= 1) return Alert.alert('Attenzione', 'Devi avere almeno un blocco');
     setBlocks((curr) => curr.filter((_, i) => i !== index));
@@ -703,7 +725,15 @@ export default function EnduranceWorkoutEditorScreen({ route, navigation }) {
               <View key={bi} style={styles.blockCard}>
                 {/* Block header */}
                 <View style={styles.blockHeader}>
-                  <Text style={styles.dragGrip}>⋮⋮</Text>
+                  {/* sposta il blocco su/giu' */}
+                  <View style={styles.moveCol}>
+                    <Pressable onPress={() => moveBlock(bi, -1)} disabled={bi === 0} hitSlop={4} style={[styles.moveBtn, bi === 0 && styles.moveBtnOff]} accessibilityLabel="Sposta il blocco su">
+                      <Text style={styles.moveIcon}>▲</Text>
+                    </Pressable>
+                    <Pressable onPress={() => moveBlock(bi, 1)} disabled={bi === blocks.length - 1} hitSlop={4} style={[styles.moveBtn, bi === blocks.length - 1 && styles.moveBtnOff]} accessibilityLabel="Sposta il blocco giù">
+                      <Text style={styles.moveIcon}>▼</Text>
+                    </Pressable>
+                  </View>
 
                   {/* Phase selector pill */}
                   <OptionPicker
@@ -848,7 +878,17 @@ export default function EnduranceWorkoutEditorScreen({ route, navigation }) {
                           textStyle={styles.subzoneText}
                         />
 
-                        {/* Step actions: Duplicate, Delete */}
+                        {/* Step actions: sposta, Duplicate, Delete */}
+                        {block.steps.length > 1 && (
+                          <View style={styles.moveCol}>
+                            <Pressable onPress={() => moveStep(bi, si, -1)} disabled={si === 0} hitSlop={4} style={[styles.moveBtn, si === 0 && styles.moveBtnOff]} accessibilityLabel="Sposta l'intervallo su">
+                              <Text style={styles.moveIconSmall}>▲</Text>
+                            </Pressable>
+                            <Pressable onPress={() => moveStep(bi, si, 1)} disabled={si === block.steps.length - 1} hitSlop={4} style={[styles.moveBtn, si === block.steps.length - 1 && styles.moveBtnOff]} accessibilityLabel="Sposta l'intervallo giù">
+                              <Text style={styles.moveIconSmall}>▼</Text>
+                            </Pressable>
+                          </View>
+                        )}
                         <Pressable onPress={() => duplicateStep(bi, si)} hitSlop={4} style={styles.stepActionBtn}>
                           <Text style={styles.stepActionIcon}>⧉</Text>
                         </Pressable>
@@ -1280,6 +1320,11 @@ const styles = StyleSheet.create({
     borderBottomColor: '#f2f4f8',
   },
   dragGrip: { fontSize: 14, color: '#aaa', fontWeight: '800' },
+  moveCol: { alignItems: 'center', justifyContent: 'center' },
+  moveBtn: { paddingHorizontal: 6, paddingVertical: 1 },
+  moveBtnOff: { opacity: 0.25 },
+  moveIcon: { fontSize: 13, color: '#1e3a8a', lineHeight: 15 },
+  moveIconSmall: { fontSize: 10, color: '#676a6c', lineHeight: 12 },
   phasePill: {
     borderRadius: 4,
     paddingHorizontal: spacing.sm,
