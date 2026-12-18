@@ -40,7 +40,7 @@ async function emailNotification(sql, userId, { titolo, messaggio }) {
 
 export async function coachOf(sql, athleteId) {
   try {
-    const rows = await sql`SELECT pt_userid FROM pt_clienti WHERE cliente_userid = ${athleteId} AND attivo = 1 ORDER BY pt_cliente_id ASC LIMIT 1`;
+    const rows = await sql`SELECT pt_userid FROM pt_clienti WHERE cliente_userid = ${athleteId} AND attivo = 1 AND non_attivo_at IS NULL ORDER BY pt_cliente_id ASC LIMIT 1`;
     return rows[0]?.pt_userid || null;
   } catch {
     return null;

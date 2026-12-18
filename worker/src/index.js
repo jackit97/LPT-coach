@@ -1,3 +1,4 @@
+import { runWithRequest, InactiveAthleteError } from './lib/requestContext.js';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import authRoutes from './routes/auth.js';
@@ -43,6 +44,8 @@ function allowedOrigin(env) {
   };
 }
 
+app.use('*', async (c, next) => runWithRequest({ method: c.req.method }, next));
+
 app.use('*', async (c, next) => {
   configureSecretBox(c.env);
   const middleware = cors({ origin: allowedOrigin(c.env), allowHeaders: ['Content-Type', 'Authorization', 'X-Filename', 'X-Timezone'], exposeHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length'], allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'] });
@@ -77,7 +80,7 @@ app.route('/body', bodyRoutes);
 
 app.notFound((c) => c.json({ message: 'Not found' }, 404));
 app.onError((err, c) => {
-  if (err instanceof DbNotConfiguredError || err instanceof MissingSecretError) {
+  if (err instanceof DbNotConfiguredError || err instanceof MissingSecretError || err instanceof InactiveAthleteError) {
     return c.json({ message: err.message }, err.status);
   }
   console.error(err);

@@ -59,7 +59,7 @@ function SetsTable({ sets, title = 'Serie eseguite' }) {
 // Coach: dettaglio del report inviato dall'atleta + chat con l'atleta
 export default function ReportDetailScreen({ route, navigation }) {
   const { reportId } = route.params || {};
-  const { clients, setSelectedAthlete } = useAthlete();
+  const { allClients: clients, setSelectedAthlete } = useAthlete();
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
 

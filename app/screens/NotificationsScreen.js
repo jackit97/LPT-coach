@@ -47,7 +47,7 @@ function timeAgo(value) {
 }
 
 export default function NotificationsScreen({ navigation }) {
-  const { clients, setSelectedAthlete } = useAthlete();
+  const { allClients: clients, setSelectedAthlete } = useAthlete();
   const { setUnread } = useNotifications();
   const { dietEnabled, strengthEnabled, progressEnabled, isCoach } = useAuth();
   const [items, setItems] = useState([]);

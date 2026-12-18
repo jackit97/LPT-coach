@@ -478,7 +478,7 @@ async function getTemplates(sql, ids, coachId) {
 // tutti gli atleti sono del coach? (una query sola)
 async function coachOwnsAll(sql, coachId, athleteIds) {
   const rows = await sql`
-    SELECT DISTINCT cliente_userid FROM pt_clienti WHERE pt_userid = ${coachId} AND attivo = 1 AND cliente_userid = ANY(${athleteIds})
+    SELECT DISTINCT cliente_userid FROM pt_clienti WHERE pt_userid = ${coachId} AND attivo = 1 AND non_attivo_at IS NULL AND cliente_userid = ANY(${athleteIds})
   `;
   return rows.length === new Set(athleteIds).size;
 }

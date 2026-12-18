@@ -46,7 +46,7 @@ async function saveConnection(sql, userId, tokenData, { clientId, clientSecret, 
     VALUES (${userId}, 'strava', 1, ${JSON.stringify(await sealFields(integrationData))}, NOW())
     ON CONFLICT (user_id, provider) DO UPDATE SET connected = 1, data_json = EXCLUDED.data_json, updated_at = NOW()
   `;
-  const coachRows = await sql`SELECT pt_userid FROM pt_clienti WHERE cliente_userid = ${userId} AND attivo = 1 LIMIT 1`;
+  const coachRows = await sql`SELECT pt_userid FROM pt_clienti WHERE cliente_userid = ${userId} AND attivo = 1 AND non_attivo_at IS NULL LIMIT 1`;
   const coachId = coachRows.length ? coachRows[0].pt_userid : null;
   let syncResult = { importedCount: 0, totalFetched: 0 };
   try {
@@ -494,7 +494,7 @@ app.post('/sync', async (c) => {
   }
 
   const coachRows = await sql`
-    SELECT pt_userid FROM pt_clienti WHERE cliente_userid = ${utenteId} AND attivo = 1 LIMIT 1
+    SELECT pt_userid FROM pt_clienti WHERE cliente_userid = ${utenteId} AND attivo = 1 AND non_attivo_at IS NULL LIMIT 1
   `;
   const coachId = coachRows.length ? coachRows[0].pt_userid : null;
 

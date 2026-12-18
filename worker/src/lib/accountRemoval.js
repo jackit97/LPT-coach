@@ -23,15 +23,11 @@ async function clearGarmin(sql, env, utenteId, workoutIds = null) {
   }
 }
 
-// Coach: toglie l'atleta dai propri atleti. L'account e lo storico dell'atleta restano; il coach non vede
-// piu' i suoi dati e gli allenamenti futuri ancora da fare che aveva pianificato spariscono dal calendario.
-// La riga pt_clienti resta con attivo = 0 (senza richiesta): cosi' il profilo non lo ricollega da solo al coach.
-export async function removeClient(sql, env, { coachId, athleteId }) {
-  const link = (await sql`SELECT attivo FROM pt_clienti WHERE pt_userid = ${coachId} AND cliente_userid = ${athleteId}`)[0];
-  if (!link) return { error: 'Atleta non trovato tra i tuoi', status: 404 };
+// Allenamenti futuri ancora da fare pianificati dal coach: tolti dal calendario (e dal Garmin). Ritorna quanti.
+async function clearFutureWorkouts(sql, env, { coachId, athleteId }) {
   const today = romeDay(0);
   // allenamenti senza coach indicato (dati vecchi): solo se l'atleta non ha altri coach
-  const otherCoach = (await sql`SELECT 1 FROM pt_clienti WHERE cliente_userid = ${athleteId} AND pt_userid <> ${coachId} AND attivo = 1 LIMIT 1`).length > 0;
+  const otherCoach = (await sql`SELECT 1 FROM pt_clienti WHERE cliente_userid = ${athleteId} AND pt_userid <> ${coachId} AND attivo = 1 AND non_attivo_at IS NULL LIMIT 1`).length > 0;
   const future = await sql`
     SELECT workout_id, endurance_session_id FROM calendar_workouts
     WHERE utenteid = ${athleteId} AND stato = 'pianificato' AND data >= ${today} AND external_provider IS NULL
@@ -44,7 +40,17 @@ export async function removeClient(sql, env, { coachId, athleteId }) {
     const sessions = future.map((row) => row.endurance_session_id).filter(Boolean);
     if (sessions.length) await sql`DELETE FROM endurance_sessions WHERE session_id = ANY(${sessions})`;
   }
-  await sql`UPDATE pt_clienti SET attivo = 0, richiesta_at = NULL WHERE pt_userid = ${coachId} AND cliente_userid = ${athleteId}`;
+  return ids.length;
+}
+
+// Coach: toglie l'atleta dai propri atleti. L'account e lo storico dell'atleta restano; il coach non vede
+// piu' i suoi dati e gli allenamenti futuri ancora da fare che aveva pianificato spariscono dal calendario.
+// La riga pt_clienti resta con attivo = 0 (senza richiesta): cosi' il profilo non lo ricollega da solo al coach.
+export async function removeClient(sql, env, { coachId, athleteId }) {
+  const link = (await sql`SELECT attivo FROM pt_clienti WHERE pt_userid = ${coachId} AND cliente_userid = ${athleteId}`)[0];
+  if (!link) return { error: 'Atleta non trovato tra i tuoi', status: 404 };
+  const removed = await clearFutureWorkouts(sql, env, { coachId, athleteId });
+  await sql`UPDATE pt_clienti SET attivo = 0, richiesta_at = NULL, non_attivo_at = NULL WHERE pt_userid = ${coachId} AND cliente_userid = ${athleteId}`;
   if (link.attivo === 1) {
     await notify(sql, athleteId, {
       tipo: 'coach_rimosso',
@@ -53,7 +59,7 @@ export async function removeClient(sql, env, { coachId, athleteId }) {
       messaggio: 'Il tuo account e lo storico restano nell\'app. Gli allenamenti futuri che aveva pianificato sono stati tolti dal calendario.',
     });
   }
-  return { rimossi: ids.length };
+  return { rimossi: removed };
 }
 
 // Atleta: elimina definitivamente il proprio account e tutti i dati collegati (cascata nel database),
@@ -88,4 +94,17 @@ export async function deleteAthleteAccount(sql, env, utenteId) {
     try { await query(); } catch (error) { console.error('account delete detach', error?.message); }
   }
   await sql`DELETE FROM utenti WHERE utenteid = ${utenteId} AND ruolo = 'cliente'`;
+}
+
+// Coach: atleta attivo / non attivo (il legame resta: il coach vede lo storico in sola lettura)
+export async function setClientActive(sql, env, { coachId, athleteId, active }) {
+  const link = (await sql`SELECT attivo, non_attivo_at FROM pt_clienti WHERE pt_userid = ${coachId} AND cliente_userid = ${athleteId}`)[0];
+  if (!link || link.attivo !== 1) return { error: 'Atleta non trovato tra i tuoi', status: 404 };
+  if (active) {
+    await sql`UPDATE pt_clienti SET non_attivo_at = NULL WHERE pt_userid = ${coachId} AND cliente_userid = ${athleteId}`;
+    return { attivo: true, message: 'Atleta di nuovo attivo' };
+  }
+  const removed = link.non_attivo_at ? 0 : await clearFutureWorkouts(sql, env, { coachId, athleteId });
+  await sql`UPDATE pt_clienti SET non_attivo_at = COALESCE(non_attivo_at, NOW()) WHERE pt_userid = ${coachId} AND cliente_userid = ${athleteId}`;
+  return { attivo: false, allenamenti_tolti: removed, message: 'Atleta segnato come non attivo' };
 }

@@ -64,7 +64,7 @@ function InviteLinkCard({ invite, onClose }) {
 }
 
 export default function ClientsScreen({ navigation, route }) {
-  const { clients, loadingClients, loadClients, selectedAthlete, setSelectedAthlete } = useAthlete();
+  const { clients, inactiveClients, loadingClients, loadClients, selectedAthlete, setSelectedAthlete } = useAthlete();
   const [enduranceById, setEnduranceById] = useState({});
   const [savingEndurance, setSavingEndurance] = useState(null);
 
@@ -237,6 +237,13 @@ export default function ClientsScreen({ navigation, route }) {
           keyExtractor={(item) => String(item.utenteid)}
           contentContainerStyle={{ padding: spacing.lg }}
           ListEmptyComponent={<Text style={styles.empty}>Nessun atleta collegato ancora.</Text>}
+          ListFooterComponent={inactiveClients.length > 0 ? (
+            <Pressable onPress={() => navigation.navigate('HomeTab', { screen: 'InactiveAthletes', initial: false })} style={styles.inactiveLink} hitSlop={6}>
+              <Ionicons name="archive-outline" size={16} color={colors.textMuted} />
+              <Text style={styles.inactiveLinkText}>Atleti non attivi ({inactiveClients.length})</Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
           renderItem={({ item }) => (
             <View style={[styles.card, selectedAthlete?.utenteid === item.utenteid && styles.cardActive]}>
             <Pressable
@@ -330,6 +337,8 @@ export default function ClientsScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
+  inactiveLink: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: spacing.md, alignSelf: 'flex-start', paddingVertical: spacing.xs },
+  inactiveLinkText: { color: colors.textMuted, fontWeight: '700' },
   screen: { flex: 1, backgroundColor: colors.bg },
   addPanel: { padding: spacing.lg, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
   addToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.md },

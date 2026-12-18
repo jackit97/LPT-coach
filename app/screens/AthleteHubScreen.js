@@ -13,8 +13,8 @@ const PRIORITY_COLORS = { alta: '#dc2626', media: '#d97706', bassa: '#64748b' };
 // Pagina dell'atleta per il coach: riepilogo (carico, aderenza, alert) e riquadri verso tutte le sezioni.
 export default function AthleteHubScreen({ route, navigation }) {
   const athleteId = Number(route.params?.athleteId);
-  const { clients, setSelectedAthlete, loadClients } = useAthlete();
-  const [removeStep, setRemoveStep] = useState(0); // 0 = chiuso, 1 = conferma
+  const { allClients: clients, setSelectedAthlete, loadClients } = useAthlete();
+  const [removeStep, setRemoveStep] = useState(0); // 0 = chiuso, 1 = conferma rimozione, 2 = conferma non attivo
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState('');
   const athlete = clients.find((client) => client.utenteid === athleteId);
@@ -55,6 +55,20 @@ export default function AthleteHubScreen({ route, navigation }) {
     setSelectedAthlete(athlete);
     navigation.navigate(tab, { screen, params: { ...params, fromHub: true }, initial: false });
   };
+  const setActive = async (active) => {
+    setRemoving(true); setRemoveError('');
+    try {
+      await api.put(`/users/clients/${athleteId}/attivo`, { attivo: active });
+      await loadClients?.();
+      setRemoveStep(0);
+      if (!active) navigation.goBack();
+    } catch (error) {
+      setRemoveError(error?.response?.data?.message || 'Operazione non riuscita');
+    } finally {
+      setRemoving(false);
+    }
+  };
+
   const removeAthlete = async () => {
     setRemoving(true); setRemoveError('');
     try {
@@ -86,6 +100,19 @@ export default function AthleteHubScreen({ route, navigation }) {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      {athlete.non_attivo && (
+        <View style={styles.inactiveBanner}>
+          <Ionicons name="archive-outline" size={18} color="#92400E" />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.inactiveTitle}>Atleta non attivo · sola lettura</Text>
+            <Text style={styles.inactiveText}>Puoi consultare tutti i suoi dati ma non modificarli. Riattivalo per pianificare di nuovo.</Text>
+            {!!removeError && <Text style={styles.removeError}>{removeError}</Text>}
+          </View>
+          <Pressable onPress={() => setActive(true)} style={styles.reactivateBtn} disabled={removing}>
+            {removing ? <ActivityIndicator color="#fff" /> : <Text style={styles.reactivateText}>Riattiva</Text>}
+          </Pressable>
+        </View>
+      )}
       <View style={styles.header}>
         <View style={styles.avatar}><Text style={styles.avatarText}>{initials(fullName(athlete))}</Text></View>
         <View style={{ flex: 1 }}>
@@ -145,10 +172,32 @@ export default function AthleteHubScreen({ route, navigation }) {
       {/* rimuove l'atleta dai propri atleti (conferma nella pagina: window.confirm non funziona nella PWA) */}
       <View style={styles.removeBox}>
         {removeStep === 0 ? (
-          <Pressable onPress={() => { setRemoveError(''); setRemoveStep(1); }} style={styles.removeLink}>
-            <Ionicons name="person-remove-outline" size={16} color={colors.danger} />
-            <Text style={styles.removeLinkText}>Rimuovi dai miei atleti</Text>
-          </Pressable>
+          <View style={styles.removeLinks}>
+            {!athlete.non_attivo && (
+              <Pressable onPress={() => { setRemoveError(''); setRemoveStep(2); }} style={styles.removeLink}>
+                <Ionicons name="archive-outline" size={16} color={colors.text} />
+                <Text style={styles.inactiveLinkText}>Segna come non attivo</Text>
+              </Pressable>
+            )}
+            <Pressable onPress={() => { setRemoveError(''); setRemoveStep(1); }} style={styles.removeLink}>
+              <Ionicons name="person-remove-outline" size={16} color={colors.danger} />
+              <Text style={styles.removeLinkText}>Rimuovi dai miei atleti</Text>
+            </Pressable>
+          </View>
+        ) : removeStep === 2 ? (
+          <View>
+            <Text style={styles.removeTitle}>Segnare {fullName(athlete)} come non attivo?</Text>
+            <Text style={styles.removeText}>Sparirà dalla Home e dalle liste e lo troverai in "Atleti non attivi". Potrai vedere i suoi dati in sola lettura; gli allenamenti futuri ancora da fare verranno tolti dal suo calendario (anche dal Garmin). L'atleta continua a vedere diete, schede e storico.</Text>
+            {!!removeError && <Text style={styles.removeError}>{removeError}</Text>}
+            <View style={styles.removeActions}>
+              <Pressable onPress={() => setRemoveStep(0)} style={styles.removeCancel} disabled={removing}>
+                <Text style={styles.removeCancelText}>Annulla</Text>
+              </Pressable>
+              <Pressable onPress={() => setActive(false)} style={[styles.removeConfirm, { backgroundColor: '#B45309' }]} disabled={removing}>
+                {removing ? <ActivityIndicator color="#fff" /> : <Text style={styles.removeConfirmText}>Non attivo</Text>}
+              </Pressable>
+            </View>
+          </View>
         ) : (
           <View>
             <Text style={styles.removeTitle}>Vuoi rimuovere {fullName(athlete)} dai tuoi atleti?</Text>
@@ -170,7 +219,14 @@ export default function AthleteHubScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
-  removeBox: { marginTop: spacing.xl, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: '#FECACA', backgroundColor: '#FEF2F2' },
+  inactiveBanner: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, marginBottom: spacing.md, borderRadius: radius.md, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FCD34D' },
+  inactiveTitle: { fontWeight: '800', color: '#92400E' },
+  inactiveText: { fontSize: 12, color: '#92400E', marginTop: 2 },
+  reactivateBtn: { backgroundColor: colors.primary, paddingVertical: 8, paddingHorizontal: spacing.md, borderRadius: radius.md, minWidth: 90, alignItems: 'center' },
+  reactivateText: { color: '#fff', fontWeight: '800' },
+  removeLinks: { gap: spacing.md },
+  inactiveLinkText: { color: colors.text, fontWeight: '700' },
+  removeBox: { marginTop: spacing.xl, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   removeLink: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
   removeLinkText: { color: colors.danger, fontWeight: '700' },
   removeTitle: { fontSize: 15, fontWeight: '800', color: colors.text },

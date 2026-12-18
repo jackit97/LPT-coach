@@ -76,6 +76,7 @@ import LibraryScreen from './screens/LibraryScreen';
 import PlanEditorScreen from './screens/PlanEditorScreen';
 import CoachHomeScreen from './screens/CoachHomeScreen';
 import AthleteHubScreen from './screens/AthleteHubScreen';
+import InactiveAthletesScreen from './screens/InactiveAthletesScreen';
 import AthleteHomeScreen from './screens/AthleteHomeScreen';
 import CoachTipsScreen from './screens/CoachTipsScreen';
 import AnamnesisScreen from './screens/AnamnesisScreen';
@@ -238,6 +239,7 @@ function CoachHomeStack() {
     <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="CoachHome" component={CoachHomeScreen} options={{ title: 'Home' }} />
       <Stack.Screen name="AthleteHub" component={AthleteHubScreen} options={{ title: 'Atleta' }} />
+      <Stack.Screen name="InactiveAthletes" component={InactiveAthletesScreen} options={{ title: 'Atleti non attivi' }} />
       <Stack.Screen name="CoachTips" component={CoachTipsScreen} options={{ title: 'Consigli' }} />
       <Stack.Screen name="Anamnesis" component={AnamnesisScreen} options={{ title: 'Anamnesi' }} />
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profilo' }} />

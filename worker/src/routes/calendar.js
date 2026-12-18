@@ -24,7 +24,8 @@ async function loadOwnedWorkout(sql, user, id) {
   const rows = await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${id}`;
   const workout = rows[0];
   if (!workout) return { error: 'Workout non trovato', status: 404 };
-  if (workout.coach_userid !== user.userId && !await assertCoachOwnsAthlete(sql, user.userId, workout.utenteid)) {
+  // sempre il legame attivo con l'atleta (anche per i workout creati dal coach: un atleta rimosso non si tocca piu')
+  if (!await assertCoachOwnsAthlete(sql, user.userId, workout.utenteid)) {
     return { error: 'Accesso negato', status: 403 };
   }
   return { workout };
@@ -469,7 +470,7 @@ async function insertSheetWorkoutsBulk(sql, rows) {
 app.put('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
   const user = c.get('user');
   const sql = db(c.env);
-  const { schedaIds = [], nome, datafine, giorni = [] } = await c.req.json().catch(() => ({}));
+  const { schedaIds = [], nome, datafine, giorni = [], nuoviGiorni = [] } = await c.req.json().catch(() => ({}));
   const ids = [...new Set(schedaIds.map(Number).filter(Boolean))];
   if (!ids.length || !String(nome || '').trim() || !/^\d{4}-\d{2}-\d{2}$/.test(String(datafine || ''))) {
     return c.json({ message: 'Nome, scadenza e giorni della scheda sono richiesti' }, 400);
@@ -483,6 +484,13 @@ app.put('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
   const oldEnd = rows.map((row) => isoDay(row.datafine)).sort().reverse()[0];
   const today = todayIso();
   const cleanName = String(nome).trim();
+  const isAutoSheet = rows.some((row) => row.programmazione === 'auto');
+  const addedDays = (Array.isArray(nuoviGiorni) ? nuoviGiorni : []).filter((day) => day && typeof day === 'object');
+  if (rows.length + addedDays.length > 7) return c.json({ message: 'Una scheda può avere al massimo 7 giorni' }, 400);
+  if (!isAutoSheet && addedDays.some((day) => !/^\d{4}-\d{2}-\d{2}$/.test(String(day.data || '')))) {
+    return c.json({ message: 'Per ogni giorno nuovo indica la data del primo allenamento' }, 400);
+  }
+  if (!isAutoSheet && addedDays.some((day) => day.data > datafine)) return c.json({ message: 'La data del primo allenamento deve essere entro la scadenza' }, 400);
 
   // nomi e note dei giorni: una query
   const sheetUpdates = rows.map((row) => {
@@ -601,9 +609,71 @@ app.put('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
       titolo: byId.get(entry.row.schedaid).nomescheda, descrizione: byId.get(entry.row.schedaid).notegenerali || null,
     })));
   }
+  // Giorni nuovi aggiunti alla scheda (es. scheda nata con 1 giorno che diventa di 4)
+  let newDays = 0;
+  let rescheduled = 0;
+  if (addedDays.length) {
+    const labels = rows.map((row) => Number(String(row.nomescheda || '').match(/\s+-\s+Giorno\s+(\d+)$/i)?.[1])).filter(Number.isFinite);
+    let nextLabel = Math.max(rows.length, ...labels) + 1;
+    const created = [];
+    const exercisesToAdd = [];
+    for (const day of addedDays) {
+      const inserted = (await sql`
+        INSERT INTO schedeallenamento (utenteid, nomescheda, datainizio, datafine, attiva, notegenerali)
+        VALUES (${athleteId}, ${`${cleanName} - Giorno ${nextLabel}`}, ${isAutoSheet ? start : day.data}, ${datafine}, 1, ${day.note || null})
+        RETURNING *
+      `)[0];
+      nextLabel += 1;
+      let position = 0;
+      for (const exercise of Array.isArray(day.esercizi) ? day.esercizi : []) {
+        if (!String(exercise?.nome || '').trim()) continue;
+        exercisesToAdd.push(sheetExerciseRow(inserted.schedaid, exercise, position));
+        position += 1;
+      }
+      created.push(inserted);
+    }
+    await insertSheetExercisesBulk(sql, exercisesToAdd);
+    newDays = created.length;
+    const createdIds = created.map((row) => row.schedaid);
+    if (isAutoSheet) {
+      const auto = rows.find((row) => row.programmazione === 'auto');
+      try {
+        await sql`UPDATE schedeallenamento SET programmazione = 'auto', giorni_settimana = ${auto.giorni_settimana || null} WHERE schedaid = ANY(${createdIds})`;
+      } catch (error) {
+        console.error('programmazione giorni nuovi', error?.message);
+      }
+      let weekdays = parseWeekdays(auto.giorni_settimana);
+      if (!weekdays.length) {
+        const profile = (await sql`SELECT giorni_allenamento FROM profiloutente WHERE utenteid = ${athleteId}`)[0];
+        weekdays = parseWeekdays(profile?.giorni_allenamento);
+      }
+      // da domani si riprogramma con tutti i giorni: si riparte dal giorno dopo l'ultimo gia' fatto o passato
+      const allRows = [...rows, ...created].sort((a, b) => a.schedaid - b.schedaid);
+      const from = addDaysIso(today > start ? today : addDaysIso(start, -1), 1);
+      const dropped = await sql`DELETE FROM calendar_workouts WHERE schedaid = ANY(${ids}) AND stato <> 'completato' AND data >= ${from} RETURNING workout_id`;
+      const last = (await sql`SELECT schedaid FROM calendar_workouts WHERE schedaid = ANY(${ids}) AND data < ${from} ORDER BY data DESC, workout_id DESC LIMIT 1`)[0];
+      const nextIndex = last ? (allRows.findIndex((row) => row.schedaid === last.schedaid) + 1) % allRows.length : 0;
+      const names = new Map([...byId.entries()].map(([id, row]) => [id, row]));
+      for (const row of created) names.set(row.schedaid, row);
+      const entries = weekdays.length && from <= datafine
+        ? autoSchedule(from, datafine, weekdays, allRows.length).map((entry) => ({ data: entry.data, row: allRows[(entry.giorno + nextIndex) % allRows.length] }))
+        : [];
+      rescheduled = await insertSheetWorkoutsBulk(sql, entries.map((entry) => ({
+        utenteid: athleteId, coach: user.userId, schedaid: entry.row.schedaid, data: entry.data,
+        titolo: names.get(entry.row.schedaid).nomescheda, descrizione: names.get(entry.row.schedaid).notegenerali || null,
+      })));
+      rescheduled = Math.max(0, rescheduled - dropped.length);
+      // un giorno nuovo che non cade mai prima della scadenza non va espanso ogni settimana dalla sync
+      const scheduled = new Set(entries.map((entry) => entry.row.schedaid));
+      const idle = createdIds.filter((id) => !scheduled.has(id));
+      if (idle.length) await sql`UPDATE schedeallenamento SET datainizio = NULL WHERE schedaid = ANY(${idle})`;
+    }
+    // programmazione settimanale: la sync qui sotto crea un allenamento a settimana dal primo giorno indicato
+  }
   await syncSourceWorkouts(sql, athleteId, true); // ricopia gli esercizi negli allenamenti aggiornati o aggiunti
 
   const parts = [`${future.length} allenamenti futuri aggiornati`];
+  if (newDays) parts.push(`${newDays} ${newDays === 1 ? 'giorno aggiunto' : 'giorni aggiunti'}${isAutoSheet ? ' e calendario riprogrammato' : ''}`);
   if (removed) parts.push(`${removed} tolti dopo la nuova scadenza`);
   if (added) parts.push(`${added} aggiunti fino alla nuova scadenza`);
   return c.json({ message: `Scheda salvata: ${parts.join(', ')}.`, aggiornati: future.length, rimossi: removed, aggiunti: added });

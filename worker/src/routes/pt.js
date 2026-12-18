@@ -18,14 +18,14 @@ app.get('/stats', async (c) => {
       (SELECT COUNT(*)::int FROM diete d WHERE d.utenteid = u.utenteid AND d.attiva = 1) AS diete_attive
     FROM pt_clienti pc
     JOIN utenti u ON u.utenteid = pc.cliente_userid
-    WHERE pc.pt_userid = ${user.userId} AND pc.attivo = 1
+    WHERE pc.pt_userid = ${user.userId} AND pc.attivo = 1 AND pc.non_attivo_at IS NULL
     ORDER BY u.nome ASC
   `;
   const expiringWorkouts = await sql`
     SELECT s.schedaid, s.utenteid, TRIM(CONCAT_WS(' ', u.nome, u.cognome)) AS nomeutente, s.nomescheda, s.datafine
     FROM schedeallenamento s JOIN utenti u ON u.utenteid = s.utenteid
     JOIN pt_clienti pc ON pc.cliente_userid = s.utenteid
-    WHERE pc.pt_userid = ${user.userId} AND pc.attivo = 1 AND s.attiva = 1
+    WHERE pc.pt_userid = ${user.userId} AND pc.attivo = 1 AND pc.non_attivo_at IS NULL AND s.attiva = 1
       AND s.datafine BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '30 days'
     ORDER BY s.datafine ASC
   `;
@@ -33,7 +33,7 @@ app.get('/stats', async (c) => {
     SELECT d.dietaid, d.utenteid, TRIM(CONCAT_WS(' ', u.nome, u.cognome)) AS nomeutente, d.nome, d.datafine
     FROM diete d JOIN utenti u ON u.utenteid = d.utenteid
     JOIN pt_clienti pc ON pc.cliente_userid = d.utenteid
-    WHERE pc.pt_userid = ${user.userId} AND pc.attivo = 1 AND d.attiva = 1
+    WHERE pc.pt_userid = ${user.userId} AND pc.attivo = 1 AND pc.non_attivo_at IS NULL AND d.attiva = 1
       AND d.datafine BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '30 days'
     ORDER BY d.datafine ASC
   `;
@@ -147,7 +147,7 @@ app.get('/alerts', async (c) => {
     FROM pt_clienti pc
     JOIN utenti u ON u.utenteid = pc.cliente_userid
     LEFT JOIN profiloutente p ON p.utenteid = u.utenteid
-    WHERE pc.pt_userid = ${user.userId} AND pc.attivo = 1
+    WHERE pc.pt_userid = ${user.userId} AND pc.attivo = 1 AND pc.non_attivo_at IS NULL
     ORDER BY u.nome ASC
   `;
 

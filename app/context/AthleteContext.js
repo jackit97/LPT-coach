@@ -8,7 +8,10 @@ const AthleteContext = createContext(null);
 
 export function AthleteProvider({ children }) {
   const { user, isCoach } = useAuth();
-  const [clients, setClients] = useState([]);
+  const [allClients, setClients] = useState([]);
+  // atleti non attivi: fuori dalle liste principali, consultabili dalla schermata Non attivi
+  const clients = useMemo(() => allClients.filter((row) => !row.non_attivo), [allClients]);
+  const inactiveClients = useMemo(() => allClients.filter((row) => row.non_attivo), [allClients]);
   const [selectedAthlete, setSelectedAthlete] = useState(null);
   const [loadingClients, setLoadingClients] = useState(false);
 
@@ -18,7 +21,10 @@ export function AthleteProvider({ children }) {
     try {
       const { data } = await api.get('/users/clients');
       setClients(data || []);
-      setSelectedAthlete((prev) => prev || data?.[0] || null);
+      setSelectedAthlete((prev) => {
+        const fresh = prev && (data || []).find((row) => row.utenteid === prev.utenteid);
+        return fresh || (data || []).find((row) => !row.non_attivo) || null;
+      });
     } finally {
       setLoadingClients(false);
     }
@@ -32,8 +38,8 @@ export function AthleteProvider({ children }) {
   const targetUserId = isCoach ? selectedAthlete?.utenteid : user?.id;
 
   const value = useMemo(
-    () => ({ clients, selectedAthlete, setSelectedAthlete, loadingClients, loadClients, targetUserId }),
-    [clients, selectedAthlete, loadingClients, loadClients, targetUserId]
+    () => ({ clients, allClients, inactiveClients, selectedAthlete, setSelectedAthlete, loadingClients, loadClients, targetUserId }),
+    [clients, allClients, inactiveClients, selectedAthlete, loadingClients, loadClients, targetUserId]
   );
 
   return <AthleteContext.Provider value={value}>{children}</AthleteContext.Provider>;

@@ -60,7 +60,7 @@ app.get('/inbox', roleCheck('personal_trainer'), async (c) => {
   const rows = await sql`
     SELECT b.*, TRIM(CONCAT_WS(' ', u.nome, u.cognome)) AS atleta_nome
     FROM body_checks b
-    JOIN pt_clienti pc ON pc.cliente_userid = b.athlete_id AND pc.pt_userid = ${user.userId} AND pc.attivo = 1
+    JOIN pt_clienti pc ON pc.cliente_userid = b.athlete_id AND pc.pt_userid = ${user.userId} AND pc.attivo = 1 AND pc.non_attivo_at IS NULL
     JOIN utenti u ON u.utenteid = b.athlete_id
     WHERE b.stato = 'inviato'
     ORDER BY b.inviato_at ASC

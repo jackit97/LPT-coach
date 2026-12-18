@@ -289,7 +289,7 @@ app.get('/', async (c) => {
         JOIN utenti u ON u.utenteid = r.athlete_id
         JOIN calendar_workouts w ON w.workout_id = r.workout_id
         WHERE (r.coach_id = ${user.userId}
-               OR r.athlete_id IN (SELECT cliente_userid FROM pt_clienti WHERE pt_userid = ${user.userId} AND attivo = 1))
+               OR r.athlete_id IN (SELECT cliente_userid FROM pt_clienti WHERE pt_userid = ${user.userId} AND attivo = 1 AND non_attivo_at IS NULL))
           AND (${athleteFilter}::int IS NULL OR r.athlete_id = ${athleteFilter})
         ORDER BY (r.letto_at IS NULL) DESC, r.inviato_at DESC
         LIMIT 200`

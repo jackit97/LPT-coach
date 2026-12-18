@@ -55,7 +55,7 @@ const fmtDay = (d) => d.toLocaleDateString('it-IT', { day: '2-digit', month: 'sh
 
 export default function CalendarScreen({ navigation }) {
   const { isCoach, enduranceEnabled, strengthEnabled, profileComplete } = useAuth();
-  const { selectedAthlete, targetUserId, clients, setSelectedAthlete } = useAthlete();
+  const { selectedAthlete, targetUserId, clients, allClients, setSelectedAthlete } = useAthlete();
 
   const [weekStart, setWeekStart] = useState(() => addDays(startOfWeek(new Date()), -7));
   const [workouts, setWorkouts] = useState([]);
@@ -319,7 +319,7 @@ export default function CalendarScreen({ navigation }) {
   const athletesWithAlerts = (assistant?.athletes || []).filter((athlete) => athlete.alerts.length);
   const visibleAlerts = showAllAlerts ? athletesWithAlerts : athletesWithAlerts.slice(0, 3);
   const openAthlete = (athleteId) => {
-    const client = clients.find((item) => item.utenteid === athleteId);
+    const client = allClients.find((item) => item.utenteid === athleteId);
     if (client) setSelectedAthlete(client);
   };
 

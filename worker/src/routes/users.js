@@ -7,7 +7,8 @@ import { sendVerificationEmail, PRIVACY_VERSION } from './auth.js';
 import { emailConfigured } from '../lib/mailer.js';
 import { invitePending, issueInvite, lockedPasswordHash } from '../lib/invites.js';
 import bcrypt from 'bcryptjs';
-import { removeClient, deleteAthleteAccount } from '../lib/accountRemoval.js';
+import { removeClient, deleteAthleteAccount, setClientActive } from '../lib/accountRemoval.js';
+import { assertCoachOwnsAthlete } from '../utils.js';
 import { forgetSession } from '../auth.js';
 import { limited, hit, clearHits, tooManyResponse } from '../lib/rateLimit.js';
 
@@ -102,7 +103,7 @@ app.put('/clients/:id{[0-9]+}/endurance', roleCheck('personal_trainer'), async (
   const athleteId = Number(c.req.param('id'));
   const { visible } = await c.req.json().catch(() => ({}));
   const sql = db(c.env);
-  const link = await sql`SELECT 1 FROM pt_clienti WHERE pt_userid = ${user.userId} AND cliente_userid = ${athleteId} AND attivo = 1`;
+  const link = (await assertCoachOwnsAthlete(sql, user.userId, athleteId)) ? [1] : [];
   if (!link.length) return c.json({ message: 'Atleta non trovato' }, 404);
   await sql`UPDATE utenti SET endurance_visibile = ${!!visible} WHERE utenteid = ${athleteId}`;
   return c.json({ utenteid: athleteId, endurance_visible: !!visible });
@@ -114,7 +115,7 @@ app.put('/clients/:id{[0-9]+}/dieta', roleCheck('personal_trainer'), async (c) =
   const athleteId = Number(c.req.param('id'));
   const { visible } = await c.req.json().catch(() => ({}));
   const sql = db(c.env);
-  const link = await sql`SELECT 1 FROM pt_clienti WHERE pt_userid = ${user.userId} AND cliente_userid = ${athleteId} AND attivo = 1`;
+  const link = (await assertCoachOwnsAthlete(sql, user.userId, athleteId)) ? [1] : [];
   if (!link.length) return c.json({ message: 'Atleta non trovato' }, 404);
   await sql`UPDATE utenti SET dieta_visibile = ${!!visible} WHERE utenteid = ${athleteId}`;
   return c.json({ utenteid: athleteId, dieta_visible: !!visible });
@@ -126,7 +127,7 @@ app.put('/clients/:id{[0-9]+}/forza', roleCheck('personal_trainer'), async (c) =
   const athleteId = Number(c.req.param('id'));
   const { visible } = await c.req.json().catch(() => ({}));
   const sql = db(c.env);
-  const link = await sql`SELECT 1 FROM pt_clienti WHERE pt_userid = ${user.userId} AND cliente_userid = ${athleteId} AND attivo = 1`;
+  const link = (await assertCoachOwnsAthlete(sql, user.userId, athleteId)) ? [1] : [];
   if (!link.length) return c.json({ message: 'Atleta non trovato' }, 404);
   try {
     await sql`UPDATE utenti SET forza_visibile = ${!!visible} WHERE utenteid = ${athleteId}`;
@@ -143,7 +144,7 @@ app.put('/clients/:id{[0-9]+}/progressi', roleCheck('personal_trainer'), async (
   const athleteId = Number(c.req.param('id'));
   const { visible } = await c.req.json().catch(() => ({}));
   const sql = db(c.env);
-  const link = await sql`SELECT 1 FROM pt_clienti WHERE pt_userid = ${user.userId} AND cliente_userid = ${athleteId} AND attivo = 1`;
+  const link = (await assertCoachOwnsAthlete(sql, user.userId, athleteId)) ? [1] : [];
   if (!link.length) return c.json({ message: 'Atleta non trovato' }, 404);
   try {
     await sql`UPDATE utenti SET progressi_visibile = ${!!visible} WHERE utenteid = ${athleteId}`;
@@ -228,7 +229,13 @@ app.get('/clients', roleCheck('personal_trainer'), async (c) => {
     const invites = await sql`SELECT utenteid, invito_token_hash, invito_accettato_at, invito_inviato_at FROM utenti WHERE utenteid = ANY(${rows.map((row) => row.utenteid)})`;
     pending = new Map(invites.filter(invitePending).map((row) => [row.utenteid, row.invito_inviato_at]));
   } catch { /* migrazione 20261209 non applicata */ }
+  let inactive = new Map();
+  try {
+    const links = await sql`SELECT cliente_userid, non_attivo_at FROM pt_clienti WHERE pt_userid = ${user.userId} AND non_attivo_at IS NOT NULL`;
+    inactive = new Map(links.map((row) => [row.cliente_userid, row.non_attivo_at]));
+  } catch { /* migrazione 20261218 non applicata */ }
   return c.json(rows.map(({ endurance_visibile: visible, dieta_visibile: dietVisible, ...row }) => ({
+    non_attivo: inactive.has(row.utenteid), non_attivo_at: inactive.get(row.utenteid) || null,
     ...row, endurance_visible: visible === true || visible === false ? visible : fallback, dieta_visible: dietVisible !== false,
     forza_visible: strength.has(row.utenteid) ? strength.get(row.utenteid) : true,
     progressi_visible: progress.has(row.utenteid) ? progress.get(row.utenteid) : true,
@@ -272,7 +279,7 @@ app.post('/clients/invite', roleCheck('personal_trainer'), async (c) => {
   }
   await sql`
     INSERT INTO pt_clienti (pt_userid, cliente_userid, attivo) VALUES (${user.userId}, ${athlete.utenteid}, 1)
-    ON CONFLICT (pt_userid, cliente_userid) DO UPDATE SET attivo = 1
+    ON CONFLICT (pt_userid, cliente_userid) DO UPDATE SET attivo = 1, non_attivo_at = NULL
   `;
   const { link, emailSent } = await issueInvite(c.env, sql, { athlete, coach });
   return c.json({
@@ -347,7 +354,7 @@ app.post('/me/coach-requests/:coachId{[0-9]+}', async (c) => {
   `)[0];
   if (!pending) return c.json({ message: 'Richiesta non trovata' }, 404);
   if (accetta === true) {
-    await sql`UPDATE pt_clienti SET attivo = 1, richiesta_at = NULL WHERE pt_userid = ${coachId} AND cliente_userid = ${user.userId}`;
+    await sql`UPDATE pt_clienti SET attivo = 1, richiesta_at = NULL, non_attivo_at = NULL WHERE pt_userid = ${coachId} AND cliente_userid = ${user.userId}`;
   } else {
     await sql`DELETE FROM pt_clienti WHERE pt_userid = ${coachId} AND cliente_userid = ${user.userId} AND attivo = 0`;
   }
@@ -367,6 +374,16 @@ app.delete('/clients/:id{[0-9]+}', roleCheck('personal_trainer'), async (c) => {
   const result = await removeClient(sql, c.env, { coachId: c.get('user').userId, athleteId: Number(c.req.param('id')) });
   if (result.error) return c.json({ message: result.error }, result.status);
   return c.json({ message: 'Atleta rimosso dai tuoi atleti', allenamenti_tolti: result.rimossi });
+});
+
+// Coach: segna un atleta come attivo / non attivo. Non attivo = sparisce dalle liste principali, il coach
+// vede i suoi dati in sola lettura e gli allenamenti futuri ancora da fare vengono tolti dal calendario.
+app.put('/clients/:id{[0-9]+}/attivo', roleCheck('personal_trainer'), async (c) => {
+  const { attivo } = await c.req.json().catch(() => ({}));
+  const sql = db(c.env);
+  const result = await setClientActive(sql, c.env, { coachId: c.get('user').userId, athleteId: Number(c.req.param('id')), active: attivo === true });
+  if (result.error) return c.json({ message: result.error }, result.status);
+  return c.json(result);
 });
 
 // Atleta: elimina definitivamente il proprio account (serve la password)

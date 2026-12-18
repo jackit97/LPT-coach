@@ -25,7 +25,7 @@ export const initials = (name = '') => name.split(/\s+/).filter(Boolean).slice(0
 // Home del coach: Coach Assistant (chi ha bisogno di attenzione) + elenco atleti. Toccando un atleta si apre la sua pagina.
 export default function CoachHomeScreen({ navigation }) {
   const { user } = useAuth();
-  const { clients, loadClients, loadingClients } = useAthlete();
+  const { clients, inactiveClients, loadClients, loadingClients } = useAthlete();
   const [assistant, setAssistant] = useState(null);
   const [counts, setCounts] = useState({ reports: 0, checks: 0 });
   const [loading, setLoading] = useState(true);
@@ -146,11 +146,20 @@ export default function CoachHomeScreen({ navigation }) {
           </Pressable>
         ))}
       </View>
+      {inactiveClients.length > 0 && (
+        <Pressable onPress={() => navigation.navigate('InactiveAthletes')} style={styles.inactiveLink} hitSlop={6}>
+          <Ionicons name="archive-outline" size={16} color={colors.textMuted} />
+          <Text style={styles.inactiveLinkText}>Atleti non attivi ({inactiveClients.length})</Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+        </Pressable>
+      )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  inactiveLink: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: spacing.md, alignSelf: 'flex-start', paddingVertical: spacing.xs },
+  inactiveLinkText: { color: colors.textMuted, fontWeight: '700' },
   reason: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
   reasonText: { fontSize: 11, fontWeight: '700' },
   screen: { flex: 1, backgroundColor: colors.bg },

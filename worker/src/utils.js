@@ -1,10 +1,14 @@
+import { isReadRequest, InactiveAthleteError } from './lib/requestContext.js';
 // Shared helpers for coach/athlete ownership checks across resource routes.
 
 export async function assertCoachOwnsAthlete(sql, coachId, athleteId) {
   const rows = await sql`
-    SELECT 1 FROM pt_clienti WHERE pt_userid = ${coachId} AND cliente_userid = ${athleteId} AND attivo = 1
+    SELECT non_attivo_at FROM pt_clienti WHERE pt_userid = ${coachId} AND cliente_userid = ${athleteId} AND attivo = 1
   `;
-  return rows.length > 0;
+  if (!rows.length) return false;
+  // atleta non attivo: il coach legge ma non modifica
+  if (rows[0].non_attivo_at && !isReadRequest()) throw new InactiveAthleteError();
+  return true;
 }
 
 // Resolves which utenteId a request should operate on, given the authenticated user
