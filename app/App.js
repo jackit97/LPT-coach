@@ -7,6 +7,8 @@ import { View, ActivityIndicator, Pressable, Text, TextInput, Platform, useWindo
 import { Ionicons } from '@expo/vector-icons';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AthleteProvider } from './context/AthleteContext';
+import { RestTimerProvider } from './context/RestTimerContext';
+import RestTimerBar from './components/RestTimerBar';
 import { colors } from './theme';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -716,10 +718,14 @@ export default function App() {
     <ErrorBoundary>
       <AppUpdater />
       <AuthProvider>
-        <NavigationContainer onStateChange={(state) => setCurrentScreen(routeName(state))}>
-          <StatusBar style="light" />
-          <RootNavigator />
-        </NavigationContainer>
+        <RestTimerProvider>
+          <NavigationContainer onStateChange={(state) => setCurrentScreen(routeName(state))}>
+            <StatusBar style="light" />
+            <RootNavigator />
+          </NavigationContainer>
+          {/* recupero in corso anche chiudendo l'esercizio o cambiando schermata */}
+          <RestTimerBar floating />
+        </RestTimerProvider>
       </AuthProvider>
     </ErrorBoundary>
   );

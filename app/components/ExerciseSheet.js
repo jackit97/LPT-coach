@@ -7,6 +7,8 @@ import { parseVideo } from '../utils/video';
 import { pickExecutionVideo, uploadExecutionVideo, MAX_VIDEO_MB } from '../utils/videoUpload';
 import { colors, radius, spacing } from '../theme';
 import ExerciseHistory from './ExerciseHistory';
+import RestTimerBar from './RestTimerBar';
+import { useRestTimer, parseRest, formatClock } from '../context/RestTimerContext';
 
 // Popup dell'esercizio: indicazioni del coach (serie, ripetizioni, carico, recupero, note),
 // video tutorial e note personali dell'atleta.
@@ -49,6 +51,9 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
   const [skipBusy, setSkipBusy] = useState(false);
   const [skipError, setSkipError] = useState(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // timer del recupero: serie segnate come finite in questa apertura (solo a schermo)
+  const rest = useRestTimer();
+  const [doneSets, setDoneSets] = useState([]);
 
   useEffect(() => {
     if (!visible || !exercise) return;
@@ -67,6 +72,7 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
     setSkipError(null);
     setSkipBusy(false);
     setConfirmRemove(false);
+    setDoneSets([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, exercise?.esercizioid, exercise?.exercise_id]);
 
@@ -100,6 +106,13 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
   const trackSets = source === 'workout' && allowExecution;
   const skipped = exercise?.saltato === true;
   const showSets = trackSets && !skipped;
+  const restSeconds = parseRest(exercise.recupero) || 90;
+  const canTime = !isCoach && !skipped;
+  const startRest = () => rest.start(restSeconds, exercise.nome);
+  const finishSet = (index) => {
+    setDoneSets((current) => (current.includes(index) ? current.filter((i) => i !== index) : [...current, index]));
+    if (!doneSets.includes(index)) startRest();
+  };
 
   const setSkipped = async (value) => {
     setSkipBusy(true);
@@ -220,6 +233,7 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
               <Ionicons name="close" size={26} color={colors.textMuted} />
             </Pressable>
           </View>
+          {canTime && <View style={{ marginBottom: spacing.sm }}><RestTimerBar /></View>}
           <ScrollView contentContainerStyle={{ paddingBottom: spacing.lg }} keyboardShouldPersistTaps="handled">
             {stats.length > 0 && (
               <View style={styles.stats}>
@@ -227,6 +241,12 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
                   <View key={label} style={styles.stat}>
                     <Text style={styles.statLabel}>{label}</Text>
                     <Text style={styles.statValue}>{String(value)}</Text>
+                    {label === 'Recupero' && canTime && (
+                      <Pressable onPress={startRest} style={styles.restBtn} accessibilityLabel={`Avvia il recupero di ${formatClock(restSeconds)}`}>
+                        <Ionicons name="timer-outline" size={16} color="#fff" />
+                        <Text style={styles.restBtnText}>Avvia {formatClock(restSeconds)}</Text>
+                      </Pressable>
+                    )}
                   </View>
                 ))}
               </View>
@@ -289,6 +309,12 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
               />
             )}
 
+            {canTime && !exercise.recupero && (
+              <Pressable onPress={startRest} style={[styles.restBtn, { alignSelf: 'flex-start', marginBottom: spacing.sm }]} accessibilityLabel="Avvia un recupero di 1:30">
+                <Ionicons name="timer-outline" size={16} color="#fff" />
+                <Text style={styles.restBtnText}>Timer recupero {formatClock(restSeconds)}</Text>
+              </Pressable>
+            )}
             {showSets && (
               <>
                 <Text style={styles.section}>{isCoach ? 'Serie eseguite dall\'atleta' : 'Serie eseguite'}</Text>
@@ -298,13 +324,20 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
                   <Text style={[styles.setHeadText, { width: 46 }]}>Serie</Text>
                   <Text style={[styles.setHeadText, { flex: 1 }]}>Ripetizioni</Text>
                   <Text style={[styles.setHeadText, { flex: 1 }]}>Kg</Text>
+                  {canTime && <View style={{ width: 40 }} />}
                   <View style={{ width: 30 }} />
                 </View>
+                {canTime && <Text style={styles.muted}>Tocca ✓ a fine serie: parte il recupero di {formatClock(restSeconds)}.</Text>}
                 {sets.map((set, index) => (
                   <View key={index} style={styles.setRow}>
                     <Text style={styles.setIndex}>{index + 1}</Text>
                     <TextInput value={set.reps} onChangeText={(value) => updateSet(index, 'reps', value)} style={styles.setInput} placeholder="Rip" placeholderTextColor={colors.textMuted} accessibilityLabel={`Ripetizioni serie ${index + 1}`} />
                     <TextInput value={set.kg} onChangeText={(value) => updateSet(index, 'kg', value)} style={styles.setInput} placeholder="Kg" placeholderTextColor={colors.textMuted} accessibilityLabel={`Kg serie ${index + 1}`} />
+                    {canTime && (
+                      <Pressable onPress={() => finishSet(index)} hitSlop={6} style={[styles.setDone, doneSets.includes(index) && styles.setDoneOn]} accessibilityLabel={`Serie ${index + 1} finita: avvia il recupero`}>
+                        <Ionicons name="checkmark" size={20} color={doneSets.includes(index) ? '#fff' : colors.success || '#15803D'} />
+                      </Pressable>
+                    )}
                     <Pressable onPress={() => removeSet(index)} hitSlop={8} style={styles.setRemove} accessibilityLabel={`Togli serie ${index + 1}`}>
                       <Ionicons name="close" size={18} color={colors.textMuted} />
                     </Pressable>
@@ -503,6 +536,10 @@ const styles = StyleSheet.create({
   setIndex: { width: 46, fontSize: 15, fontWeight: '800', color: colors.primary, textAlign: 'center' },
   setInput: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.sm, paddingVertical: 8, backgroundColor: colors.surfaceAlt, fontSize: 16, fontWeight: '700', textAlign: 'center', color: colors.text },
   setRemove: { width: 30, alignItems: 'center' },
+  setDone: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: '#15803D', alignItems: 'center', justifyContent: 'center' },
+  setDoneOn: { backgroundColor: '#15803D' },
+  restBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', marginTop: 6, backgroundColor: colors.primary, borderRadius: 999, paddingVertical: 5, paddingHorizontal: 10 },
+  restBtnText: { color: '#fff', fontWeight: '800', fontSize: 12 },
   setFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 },
   addSet: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6 },
   addSetText: { color: colors.primary, fontWeight: '800' },
