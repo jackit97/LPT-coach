@@ -13,7 +13,10 @@ const PRIORITY_COLORS = { alta: '#dc2626', media: '#d97706', bassa: '#64748b' };
 // Pagina dell'atleta per il coach: riepilogo (carico, aderenza, alert) e riquadri verso tutte le sezioni.
 export default function AthleteHubScreen({ route, navigation }) {
   const athleteId = Number(route.params?.athleteId);
-  const { clients, setSelectedAthlete } = useAthlete();
+  const { clients, setSelectedAthlete, loadClients } = useAthlete();
+  const [removeStep, setRemoveStep] = useState(0); // 0 = chiuso, 1 = conferma
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState('');
   const athlete = clients.find((client) => client.utenteid === athleteId);
   const [status, setStatus] = useState(null);
   const [counts, setCounts] = useState({ reports: 0, checks: 0, payments: 0 });
@@ -52,6 +55,19 @@ export default function AthleteHubScreen({ route, navigation }) {
     setSelectedAthlete(athlete);
     navigation.navigate(tab, { screen, params: { ...params, fromHub: true }, initial: false });
   };
+  const removeAthlete = async () => {
+    setRemoving(true); setRemoveError('');
+    try {
+      await api.delete(`/users/clients/${athleteId}`);
+      setSelectedAthlete(null);
+      await loadClients?.();
+      if (navigation.canGoBack()) navigation.goBack(); else navigation.navigate('CoachHome');
+    } catch (error) {
+      setRemoveError(error?.response?.data?.message || 'Non è stato possibile rimuovere l\'atleta');
+      setRemoving(false);
+    }
+  };
+
   const tiles = [
     { key: 'cal', label: 'Calendario', hint: 'Allenamenti e feedback', icon: 'calendar', color: '#2563EB', onPress: () => open('CalendarTab', 'Calendar') },
     { key: 'anamnesi', label: 'Anamnesi', hint: 'Problematiche, preferenze, criticità', icon: 'clipboard', color: '#0F766E', onPress: () => navigation.navigate('Anamnesis', { athleteId, athleteName: fullName(athlete) }) },
@@ -125,11 +141,46 @@ export default function AthleteHubScreen({ route, navigation }) {
           </Pressable>
         ))}
       </View>
+
+      {/* rimuove l'atleta dai propri atleti (conferma nella pagina: window.confirm non funziona nella PWA) */}
+      <View style={styles.removeBox}>
+        {removeStep === 0 ? (
+          <Pressable onPress={() => { setRemoveError(''); setRemoveStep(1); }} style={styles.removeLink}>
+            <Ionicons name="person-remove-outline" size={16} color={colors.danger} />
+            <Text style={styles.removeLinkText}>Rimuovi dai miei atleti</Text>
+          </Pressable>
+        ) : (
+          <View>
+            <Text style={styles.removeTitle}>Vuoi rimuovere {fullName(athlete)} dai tuoi atleti?</Text>
+            <Text style={styles.removeText}>Non vedrai più i suoi dati e gli allenamenti futuri ancora da fare spariranno dal suo calendario (anche dal Garmin). Il suo account e lo storico restano: potrai ricollegarlo con un nuovo invito.</Text>
+            {!!removeError && <Text style={styles.removeError}>{removeError}</Text>}
+            <View style={styles.removeActions}>
+              <Pressable onPress={() => setRemoveStep(0)} style={styles.removeCancel} disabled={removing}>
+                <Text style={styles.removeCancelText}>Annulla</Text>
+              </Pressable>
+              <Pressable onPress={removeAthlete} style={styles.removeConfirm} disabled={removing}>
+                {removing ? <ActivityIndicator color="#fff" /> : <Text style={styles.removeConfirmText}>Rimuovi</Text>}
+              </Pressable>
+            </View>
+          </View>
+        )}
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  removeBox: { marginTop: spacing.xl, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: '#FECACA', backgroundColor: '#FEF2F2' },
+  removeLink: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
+  removeLinkText: { color: colors.danger, fontWeight: '700' },
+  removeTitle: { fontSize: 15, fontWeight: '800', color: colors.text },
+  removeText: { fontSize: 13, color: colors.textMuted, marginTop: 4, lineHeight: 18 },
+  removeError: { color: colors.danger, marginTop: spacing.sm, fontWeight: '600' },
+  removeActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm, marginTop: spacing.md },
+  removeCancel: { paddingVertical: 10, paddingHorizontal: spacing.lg, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: '#fff' },
+  removeCancelText: { fontWeight: '700', color: colors.text },
+  removeConfirm: { paddingVertical: 10, paddingHorizontal: spacing.lg, borderRadius: radius.md, backgroundColor: colors.danger, minWidth: 110, alignItems: 'center' },
+  removeConfirmText: { fontWeight: '800', color: '#fff' },
   screen: { flex: 1, backgroundColor: colors.bg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   content: { padding: spacing.lg, paddingBottom: spacing.xl * 2, maxWidth: 820, width: '100%', alignSelf: 'center' },

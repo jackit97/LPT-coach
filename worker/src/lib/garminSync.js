@@ -24,7 +24,7 @@ export function permissionList(connection) {
   try { return JSON.parse(connection?.permissions || '[]'); } catch { return []; }
 }
 
-async function deleteRemote(token, row, budget) {
+export async function deleteRemote(token, row, budget) {
   // il calendario Garmin: prima la pianificazione, poi l'allenamento (404 = gia' eliminato dall'atleta)
   if (row.garmin_schedule_id && budget.left > 0) {
     budget.left -= 1;

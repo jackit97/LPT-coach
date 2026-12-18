@@ -6,6 +6,10 @@ import { authenticate, roleCheck } from '../auth.js';
 import { sendVerificationEmail, PRIVACY_VERSION } from './auth.js';
 import { emailConfigured } from '../lib/mailer.js';
 import { invitePending, issueInvite, lockedPasswordHash } from '../lib/invites.js';
+import bcrypt from 'bcryptjs';
+import { removeClient, deleteAthleteAccount } from '../lib/accountRemoval.js';
+import { forgetSession } from '../auth.js';
+import { limited, hit, clearHits, tooManyResponse } from '../lib/rateLimit.js';
 
 const app = new Hono();
 app.use('*', authenticate());
@@ -179,7 +183,8 @@ app.put('/me/profile', async (c) => {
     // Single-coach app: auto-attach the athlete to the (unique) coach once they save their profile
     // solo il coach predefinito dell'app (DEFAULT_COACH_EMAIL) e solo se l'atleta non ha gia' un coach
     const coachId = await defaultCoachId(sql, c.env);
-    const hasCoach = await sql`SELECT 1 FROM pt_clienti WHERE cliente_userid = ${user.userId} AND attivo = 1 LIMIT 1`;
+    // qualsiasi legame, anche passato: un atleta tolto dal coach non viene ricollegato da solo
+    const hasCoach = await sql`SELECT 1 FROM pt_clienti WHERE cliente_userid = ${user.userId} LIMIT 1`;
     if (coachId && !hasCoach.length) {
       await sql`
         INSERT INTO pt_clienti (pt_userid, cliente_userid, attivo)
@@ -354,6 +359,35 @@ app.post('/me/coach-requests/:coachId{[0-9]+}', async (c) => {
     link: accetta === true ? { screen: 'Clients', params: {} } : null,
   });
   return c.json({ ok: true, accettata: accetta === true });
+});
+
+// Coach: toglie un atleta dai propri atleti (account e storico dell'atleta restano)
+app.delete('/clients/:id{[0-9]+}', roleCheck('personal_trainer'), async (c) => {
+  const sql = db(c.env);
+  const result = await removeClient(sql, c.env, { coachId: c.get('user').userId, athleteId: Number(c.req.param('id')) });
+  if (result.error) return c.json({ message: result.error }, result.status);
+  return c.json({ message: 'Atleta rimosso dai tuoi atleti', allenamenti_tolti: result.rimossi });
+});
+
+// Atleta: elimina definitivamente il proprio account (serve la password)
+app.post('/me/delete', async (c) => {
+  const user = c.get('user');
+  if (user.ruolo !== 'cliente') return c.json({ message: 'Solo un atleta può eliminare il proprio account dall\'app' }, 403);
+  const { password, conferma } = await c.req.json().catch(() => ({}));
+  if (conferma !== 'ELIMINA') return c.json({ message: 'Scrivi ELIMINA per confermare' }, 400);
+  const sql = db(c.env);
+  const key = `delete-account:${user.userId}`;
+  if (await limited(sql, key, { max: 5, minutes: 15 })) return tooManyResponse(c, 15);
+  const row = (await sql`SELECT passwordhash FROM utenti WHERE utenteid = ${user.userId}`)[0];
+  const ok = row && /^\$2[aby]\$/.test(row.passwordhash || '') && typeof password === 'string' && bcrypt.compareSync(password, row.passwordhash);
+  if (!ok) {
+    await hit(sql, key);
+    return c.json({ message: 'Password non corretta' }, 401);
+  }
+  await deleteAthleteAccount(sql, c.env, user.userId);
+  await clearHits(sql, key);
+  forgetSession(user.userId);
+  return c.json({ message: 'Account eliminato' });
 });
 
 export default app;

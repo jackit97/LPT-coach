@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, Pressable, ScrollView, TextInput, ActivityIndic
 import { useFocusEffect } from '@react-navigation/native';
 import api from '../api/client';
 import DateField from '../components/DateField';
+import DeleteAccount from '../components/DeleteAccount';
 import { useAuth } from '../context/AuthContext';
 import { colors, spacing, radius, typography } from '../theme';
 import { fullName, initials } from '../utils/names';
@@ -423,6 +424,8 @@ export default function ProfileScreen({ navigation }) {
       <Pressable style={styles.logoutBtn} onPress={logout}>
         <Text style={styles.logoutText}>Esci</Text>
       </Pressable>
+
+      {isAthlete && <DeleteAccount onDeleted={logout} />}
     </ScrollView>
   );
 }
