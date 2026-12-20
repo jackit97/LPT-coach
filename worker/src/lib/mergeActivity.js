@@ -58,16 +58,32 @@ export async function mergeIntoPlanned(sql, activityId, plannedId, { manual = fa
   if (!compatible(activity, planned, { manual })) return { error: 'Tipo di allenamento diverso: non si possono associare', status: 400 };
 
   const activityDay = day(activity.data);
+  // Garmin e file hanno un indice unico (atleta, origine, id attivita'): l'attivita' separata cede prima il suo id,
+  // altrimenti per un momento ci sarebbero due righe con la stessa attivita' e il database rifiuta l'unione
+  const releasedId = activity.external_id ? `${activity.external_id}#unione-${activityId}` : null;
+  if (releasedId) await sql`UPDATE calendar_workouts SET external_id = ${releasedId} WHERE workout_id = ${activityId}`;
+  const restoreId = async () => {
+    if (releasedId) await sql`UPDATE calendar_workouts SET external_id = ${activity.external_id} WHERE workout_id = ${activityId} AND external_id = ${releasedId}`;
+  };
   // il programmato prende i dati dell'attivita' (e il giorno in cui e' stata fatta davvero)
-  const updated = await sql`
-    UPDATE calendar_workouts SET stato = 'completato', data = ${activityDay},
-      external_provider = ${activity.external_provider}, external_id = ${activity.external_id},
-      distance_km = ${activity.distance_km}, avg_hr = ${activity.avg_hr}, elev_gain_m = ${activity.elev_gain_m},
-      sport = COALESCE(sport, ${activity.sport}), updated_at = NOW()
-    WHERE workout_id = ${plannedId} AND external_provider IS NULL
-    RETURNING *
-  `;
-  if (!updated[0]) return { error: 'L\'allenamento programmato ha già un\'attività associata', status: 409 };
+  let updated;
+  try {
+    updated = await sql`
+      UPDATE calendar_workouts SET stato = 'completato', data = ${activityDay},
+        external_provider = ${activity.external_provider}, external_id = ${activity.external_id},
+        distance_km = ${activity.distance_km}, avg_hr = ${activity.avg_hr}, elev_gain_m = ${activity.elev_gain_m},
+        sport = COALESCE(sport, ${activity.sport}), updated_at = NOW()
+      WHERE workout_id = ${plannedId} AND external_provider IS NULL
+      RETURNING *
+    `;
+  } catch (error) {
+    await restoreId();
+    throw error;
+  }
+  if (!updated[0]) {
+    await restoreId();
+    return { error: 'L\'allenamento programmato ha già un\'attività associata', status: 409 };
+  }
   if (planned.endurance_session_id && day(planned.data) !== activityDay) {
     await sql`UPDATE endurance_sessions SET "date" = ${activityDay}, updated_at = NOW() WHERE session_id = ${planned.endurance_session_id}`;
   }
