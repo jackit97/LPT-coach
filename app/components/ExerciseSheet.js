@@ -106,9 +106,11 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
   const trackSets = source === 'workout' && allowExecution;
   const skipped = exercise?.saltato === true;
   const showSets = trackSets && !skipped;
-  const restSeconds = parseRest(exercise.recupero) || 90;
+  // recupero scritto dal coach (null se non l'ha indicato: niente valore preimpostato, timer libero a scelta)
+  const restSeconds = parseRest(exercise.recupero);
   const canTime = !isCoach && !skipped;
-  const startRest = () => rest.start(restSeconds, exercise.nome);
+  const timedSets = canTime && !!restSeconds;
+  const startRest = (seconds = restSeconds) => { if (seconds) rest.start(seconds, exercise.nome); };
   const finishSet = (index) => {
     setDoneSets((current) => (current.includes(index) ? current.filter((i) => i !== index) : [...current, index]));
     if (!doneSets.includes(index)) startRest();
@@ -241,8 +243,8 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
                   <View key={label} style={styles.stat}>
                     <Text style={styles.statLabel}>{label}</Text>
                     <Text style={styles.statValue}>{String(value)}</Text>
-                    {label === 'Recupero' && canTime && (
-                      <Pressable onPress={startRest} style={styles.restBtn} accessibilityLabel={`Avvia il recupero di ${formatClock(restSeconds)}`}>
+                    {label === 'Recupero' && timedSets && (
+                      <Pressable onPress={() => startRest()} style={styles.restBtn} accessibilityLabel={`Avvia il recupero di ${formatClock(restSeconds)}`}>
                         <Ionicons name="timer-outline" size={16} color="#fff" />
                         <Text style={styles.restBtnText}>Avvia {formatClock(restSeconds)}</Text>
                       </Pressable>
@@ -309,11 +311,18 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
               />
             )}
 
-            {canTime && !exercise.recupero && (
-              <Pressable onPress={startRest} style={[styles.restBtn, { alignSelf: 'flex-start', marginBottom: spacing.sm }]} accessibilityLabel="Avvia un recupero di 1:30">
-                <Ionicons name="timer-outline" size={16} color="#fff" />
-                <Text style={styles.restBtnText}>Timer recupero {formatClock(restSeconds)}</Text>
-              </Pressable>
+            {canTime && !restSeconds && (
+              <View style={styles.freeTimer}>
+                <Text style={styles.freeTimerLabel}>Recupero non indicato dal coach · timer libero</Text>
+                <View style={styles.freeTimerRow}>
+                  {[60, 90, 120, 180].map((seconds) => (
+                    <Pressable key={seconds} onPress={() => startRest(seconds)} style={styles.freeTimerChip} accessibilityLabel={`Avvia un timer di ${formatClock(seconds)}`}>
+                      <Ionicons name="timer-outline" size={14} color={colors.primary} />
+                      <Text style={styles.freeTimerText}>{formatClock(seconds)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
             )}
             {showSets && (
               <>
@@ -324,16 +333,16 @@ export default function ExerciseSheet({ visible, exercise, source, isCoach, onCl
                   <Text style={[styles.setHeadText, { width: 46 }]}>Serie</Text>
                   <Text style={[styles.setHeadText, { flex: 1 }]}>Ripetizioni</Text>
                   <Text style={[styles.setHeadText, { flex: 1 }]}>Kg</Text>
-                  {canTime && <View style={{ width: 40 }} />}
+                  {timedSets && <View style={{ width: 40 }} />}
                   <View style={{ width: 30 }} />
                 </View>
-                {canTime && <Text style={styles.muted}>Tocca ✓ a fine serie: parte il recupero di {formatClock(restSeconds)}.</Text>}
+                {timedSets && <Text style={styles.muted}>Tocca ✓ a fine serie: parte il recupero di {formatClock(restSeconds)}.</Text>}
                 {sets.map((set, index) => (
                   <View key={index} style={styles.setRow}>
                     <Text style={styles.setIndex}>{index + 1}</Text>
                     <TextInput value={set.reps} onChangeText={(value) => updateSet(index, 'reps', value)} style={styles.setInput} placeholder="Rip" placeholderTextColor={colors.textMuted} accessibilityLabel={`Ripetizioni serie ${index + 1}`} />
                     <TextInput value={set.kg} onChangeText={(value) => updateSet(index, 'kg', value)} style={styles.setInput} placeholder="Kg" placeholderTextColor={colors.textMuted} accessibilityLabel={`Kg serie ${index + 1}`} />
-                    {canTime && (
+                    {timedSets && (
                       <Pressable onPress={() => finishSet(index)} hitSlop={6} style={[styles.setDone, doneSets.includes(index) && styles.setDoneOn]} accessibilityLabel={`Serie ${index + 1} finita: avvia il recupero`}>
                         <Ionicons name="checkmark" size={20} color={doneSets.includes(index) ? '#fff' : colors.success || '#15803D'} />
                       </Pressable>
@@ -538,6 +547,11 @@ const styles = StyleSheet.create({
   setRemove: { width: 30, alignItems: 'center' },
   setDone: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: '#15803D', alignItems: 'center', justifyContent: 'center' },
   setDoneOn: { backgroundColor: '#15803D' },
+  freeTimer: { marginTop: spacing.sm, marginBottom: spacing.sm },
+  freeTimerLabel: { fontSize: 12, color: colors.textMuted, marginBottom: 6 },
+  freeTimerRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  freeTimerChip: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: colors.primary, borderRadius: 999, paddingVertical: 5, paddingHorizontal: 12 },
+  freeTimerText: { color: colors.primary, fontWeight: '800', fontSize: 13 },
   restBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', marginTop: 6, backgroundColor: colors.primary, borderRadius: 999, paddingVertical: 5, paddingHorizontal: 10 },
   restBtnText: { color: '#fff', fontWeight: '800', fontSize: 12 },
   setFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 },
