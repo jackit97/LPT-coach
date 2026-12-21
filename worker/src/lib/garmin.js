@@ -547,6 +547,15 @@ export function buildGarminWorkout(workout, { steps = [], sport = null, zones = 
   if (workout.external_provider || workout.stato === 'completato' || workout.tipo === 'riposo') return null;
   if (workout.tipo === 'endurance') return buildEnduranceWorkout(workout, steps, zones, sport || workout.sport || 'corsa');
   if (workout.tipo === 'test' && (sport || workout.sport)) return buildEnduranceWorkout(workout, steps, zones, sport || workout.sport);
+  // funzionale (circuiti, EMOM, Hyrox...): sull'orologio come "Cardio", non come forza
+  if (workout.tipo === 'funzionale') {
+    const built = buildStrengthWorkout(workout, exercises);
+    const cardio = (steps) => steps.map((step) => ({
+      ...step, weightValue: null, weightDisplayUnit: null,
+      ...(Array.isArray(step.steps) ? { steps: cardio(step.steps) } : {}),
+    }));
+    return { ...built, sport: 'CARDIO_TRAINING', segments: built.segments.map((segment) => ({ ...segment, sport: 'CARDIO_TRAINING', steps: cardio(segment.steps) })) };
+  }
   if (workout.tipo === 'mobilita') {
     const built = buildStrengthWorkout(workout, exercises);
     return { ...built, sport: 'YOGA', segments: built.segments.map((segment) => ({ ...segment, sport: 'YOGA', steps: stripStrength(segment.steps) })) };
