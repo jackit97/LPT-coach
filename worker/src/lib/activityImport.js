@@ -1,3 +1,4 @@
+import { bestEfforts } from './bestEfforts.js';
 import { Decoder, Stream } from '@garmin/fitsdk';
 import { categoryLabel } from './strengthAnalysis.js';
 
@@ -46,6 +47,9 @@ const STREAM_KEYS = ['d', 'hr', 'alt', 'spd', 'pwr', 'cad'];
 export function buildStreams(points, maxPoints = 300) {
   const clean = points.filter((point) => Number.isFinite(point.t)).sort((a, b) => a.t - b.t);
   if (clean.length < 2) return null;
+  // migliori tempi sulle distanze standard, calcolati sui punti originali (prima di ridurli)
+  let best = {};
+  try { best = bestEfforts(clean); } catch { best = {}; }
   const total = clean[clean.length - 1].t - clean[0].t;
   if (total <= 0) return null;
   const bucket = Math.max(1, total / maxPoints);
@@ -76,6 +80,7 @@ export function buildStreams(points, maxPoints = 300) {
     });
   }
   for (const key of STREAM_KEYS) if (!out[key].some((value) => value !== null && value !== 0)) delete out[key];
+  if (Object.keys(best).length) out.best = best;
   return out;
 }
 

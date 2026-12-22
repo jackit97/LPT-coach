@@ -79,6 +79,7 @@ import PlanEditorScreen from './screens/PlanEditorScreen';
 import CoachHomeScreen from './screens/CoachHomeScreen';
 import AthleteHubScreen from './screens/AthleteHubScreen';
 import InactiveAthletesScreen from './screens/InactiveAthletesScreen';
+import RecordsScreen from './screens/RecordsScreen';
 import AthleteHomeScreen from './screens/AthleteHomeScreen';
 import CoachTipsScreen from './screens/CoachTipsScreen';
 import AnamnesisScreen from './screens/AnamnesisScreen';
@@ -325,6 +326,8 @@ function ZonesStack() {
   return (
     <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="ZonesHome" component={ZonesScreen} options={{ title: 'Zone' }} />
+      <Stack.Screen name="Records" component={RecordsScreen} options={{ title: 'Record personali' }} />
+      <Stack.Screen name="WorkoutDetail" component={WorkoutDetailScreen} options={{ title: 'Dettaglio workout' }} />
       <Stack.Screen name="Clients" component={ClientsScreen} options={{ title: 'I miei atleti' }} />
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profilo' }} />
       <Stack.Screen name="Feedback" component={FeedbackScreen} options={{ title: 'Feedback / errori app' }} />

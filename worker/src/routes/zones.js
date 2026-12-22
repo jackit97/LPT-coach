@@ -3,6 +3,7 @@ import { db } from '../db.js';
 import { authenticate, roleCheck } from '../auth.js';
 import { assertAccessToAthlete, resolveTargetUserId } from '../utils.js';
 import { loadMergedZones, saveMergedZones } from '../lib/athleteData.js';
+import { RECORD_DISTANCES, bestEfforts, plausibleEfforts } from '../lib/bestEfforts.js';
 
 const app = new Hono();
 app.use('*', authenticate());
@@ -190,6 +191,67 @@ app.get('/', async (c) => {
   const merged = await loadMergedZones(sql, utenteId);
   // I gruppi mai impostati restano con i valori vuoti di default, cosi' la UI li mostra sempre tutti
   return c.json({ athlete_id: utenteId, zones: { ...DEFAULT_ZONES, ...merged } });
+});
+
+// GET /zones/records?utenteId= — migliori tempi su distanze standard (corsa, bici, nuoto) dalle attivita'
+// registrate: il migliore di sempre, i 5 migliori e la progressione dei record nel tempo.
+const parseJson = (value, fallback) => {
+  if (value && typeof value === 'object') return value;
+  try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
+};
+const SPORT_OF = (sport) => (/cicl|bici|bike|cycl/i.test(sport || '') ? 'ciclismo' : /nuot|swim/i.test(sport || '') ? 'nuoto' : /corsa|run|trail/i.test(sport || '') ? 'corsa' : null);
+
+app.get('/records', async (c) => {
+  const user = c.get('user');
+  const { utenteId, error } = resolveTargetUserId(user, c.req.query('utenteId'));
+  if (error) return c.json({ message: error }, 400);
+  const sql = db(c.env);
+  if (!await assertAccessToAthlete(sql, user, utenteId)) return c.json({ message: 'Accesso negato' }, 403);
+  const rows = await sql`
+    SELECT w.workout_id, to_char(w.data, 'YYYY-MM-DD') AS data, w.titolo, w.sport, s.samples_json, s.laps_json
+    FROM calendar_workouts w JOIN activity_streams s ON s.workout_id = w.workout_id
+    WHERE w.utenteid = ${utenteId} AND w.stato = 'completato' AND w.tipo IN ('endurance', 'test')
+    ORDER BY w.data, w.workout_id
+  `;
+  const efforts = { corsa: {}, ciclismo: {}, nuoto: {} };
+  for (const row of rows) {
+    const sport = SPORT_OF(row.sport);
+    if (!sport) continue;
+    const samples = parseJson(row.samples_json, {});
+    let found = {};
+    let approx = new Set();
+    if (samples.best) {
+      found = { ...samples.best };
+    } else if (Array.isArray(samples.t) && Array.isArray(samples.d)) {
+      // attivita' importate prima dei record: punti ridotti, i tratti brevi sono approssimati
+      found = bestEfforts(samples.t.map((t, i) => ({ t, d: samples.d[i] })));
+      const gap = samples.t.length > 1 ? (samples.t[samples.t.length - 1] - samples.t[0]) / (samples.t.length - 1) : 0;
+      if (gap > 3) for (const meters of Object.keys(found)) if (Number(meters) <= 1000) approx.add(Number(meters));
+    }
+    // giri (lap) della stessa distanza: tempo esatto dell'orologio
+    for (const lap of parseJson(row.laps_json, [])) {
+      const meters = (RECORD_DISTANCES[sport] || []).find((target) => Math.abs((lap.metri || 0) - target) <= target * 0.01);
+      if (!meters || !(lap.secondi > 0)) continue;
+      const seconds = lap.secondi * (meters / lap.metri);
+      if (!found[meters] || seconds <= found[meters] || approx.has(meters)) { found[meters] = Math.round(seconds * 10) / 10; approx.delete(meters); }
+    }
+    for (const [meters, seconds] of Object.entries(plausibleEfforts(found, sport))) {
+      (efforts[sport][meters] ||= []).push({ secondi: seconds, data: row.data, workout_id: row.workout_id, titolo: row.titolo, approssimato: approx.has(Number(meters)) });
+    }
+  }
+  const out = {};
+  for (const [sport, distances] of Object.entries(RECORD_DISTANCES)) {
+    const list = distances.map((meters) => {
+      const all = efforts[sport][meters] || [];
+      if (!all.length) return { distanza: meters, migliore: null, top: [], progressione: [] };
+      const sorted = [...all].sort((a, b) => a.secondi - b.secondi);
+      const progressione = [];
+      for (const effort of all) if (!progressione.length || effort.secondi < progressione[progressione.length - 1].secondi) progressione.push(effort);
+      return { distanza: meters, migliore: sorted[0], top: sorted.slice(0, 5), progressione: progressione.reverse() };
+    });
+    if (list.some((item) => item.migliore)) out[sport] = list;
+  }
+  return c.json({ athlete_id: utenteId, sport: out });
 });
 
 app.put('/', roleCheck('personal_trainer'), async (c) => {

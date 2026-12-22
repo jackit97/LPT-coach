@@ -177,12 +177,16 @@ function enduranceStep(step, { sport, zones, inRepeat, order }) {
   const isDistance = step.unit === 'm' || step.unit === 'mt' || step.unit === 'km';
   const meters = isDistance ? (step.unit === 'km' ? value * 1000 : value) : 0;
   const seconds = isDistance ? 0 : parseStepSeconds(step);
-  const recovery = step.type === 'Recupero';
+  // Z0 = recupero da fermo; un "Recupero" con una zona (es. 1 km in Z2) e' un recupero attivo: resta
+  // un passo a distanza/tempo con il suo target, non un "Riposo" (che sull'orologio non mostra la zona)
+  const passive = step.zone === 'Z0' || (step.type === 'Recupero' && !step.zone);
+  const recovery = step.type === 'Recupero' || passive;
   const intensity = step.type === 'Riscaldamento' ? 'WARMUP'
     : step.type === 'Defaticamento' ? 'COOLDOWN'
-      : recovery ? (inRepeat ? 'RECOVERY' : 'REST')
-        : inRepeat ? 'INTERVAL' : 'ACTIVE';
-  const target = recovery ? null : stepTarget(sport, zones, step.zone);
+      : passive ? (inRepeat ? 'RECOVERY' : 'REST')
+        : recovery ? 'RECOVERY'
+          : inRepeat ? 'INTERVAL' : 'ACTIVE';
+  const target = passive ? null : stepTarget(sport, zones, step.zone);
   let duration;
   if (meters > 0) duration = { durationType: 'DISTANCE', durationValue: Math.round(meters), durationValueType: 'METER' };
   else if (seconds > 0) duration = { durationType: sport === 'nuoto' && recovery ? 'FIXED_REST' : 'TIME', durationValue: Math.round(seconds) };
