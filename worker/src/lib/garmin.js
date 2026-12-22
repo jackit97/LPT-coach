@@ -172,6 +172,21 @@ function cleanText(value, max) {
   return text ? text.slice(0, max) : null;
 }
 
+// "4:05-4:15/km", "150-160 bpm", "210-240 W" dal target Garmin
+function targetLabel(target) {
+  if (!target) return null;
+  const low = Number(target.targetValueLow);
+  const high = Number(target.targetValueHigh);
+  if (!(low > 0 && high > 0)) return null;
+  if (target.targetType === 'PACE') {
+    const pace = (speed) => { const sec = Math.round(1000 / speed); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
+    return `${pace(high)}-${pace(low)}/km`; // velocita' alta = passo veloce
+  }
+  if (target.targetType === 'HEART_RATE') return `${Math.round(low)}-${Math.round(high)} bpm`;
+  if (target.targetType === 'POWER') return `${Math.round(low)}-${Math.round(high)} W`;
+  return null;
+}
+
 function enduranceStep(step, { sport, zones, inRepeat, order }) {
   const value = Number(String(step.value ?? step.meters ?? '').replace(',', '.')) || 0;
   const isDistance = step.unit === 'm' || step.unit === 'mt' || step.unit === 'km';
@@ -191,7 +206,8 @@ function enduranceStep(step, { sport, zones, inRepeat, order }) {
   if (meters > 0) duration = { durationType: 'DISTANCE', durationValue: Math.round(meters), durationValueType: 'METER' };
   else if (seconds > 0) duration = { durationType: sport === 'nuoto' && recovery ? 'FIXED_REST' : 'TIME', durationValue: Math.round(seconds) };
   else duration = { durationType: 'OPEN', durationValue: null };
-  const description = cleanText([step.type, step.zone, step.notes].filter(Boolean).join(' · '), 512);
+  // il range del target anche nel testo: l'orologio lo mostra gia' nell'avviso prima del passo (3, 2, 1...)
+  const description = cleanText([step.type, step.zone, targetLabel(target), step.notes].filter(Boolean).join(' · '), 512);
   return {
     ...emptyStep,
     type: 'WorkoutStep',
