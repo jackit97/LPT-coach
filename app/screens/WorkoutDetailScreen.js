@@ -22,6 +22,21 @@ const shortClock = (seconds) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 };
 const isTimeUnit = (unit) => unit === 'mm:ss' || unit === 'hh:mm:ss';
+// metri stimati (parti a tempo): arrotondati per difetto, senza tilde (1,45 km -> 1,4 km; 723 m -> 720 m)
+const floorDist = (meters) => (meters >= 1000
+  ? `${(Math.floor(meters / 100) / 10).toFixed(1).replace(/\.0$/, '').replace('.', ',')} km`
+  : `${Math.floor(meters / 10) * 10} m`);
+// una parte della ripetizione: "400 m", "1 km", "0:30", "1:00"
+function piece(child) {
+  const value = String(child.value ?? '').trim();
+  if (value && child.unit === 'mt') return `${value} m`;
+  if (value && child.unit === 'km') return fmtDist(Number(value.replace(',', '.')) * 1000);
+  if (value && isTimeUnit(child.unit)) return shortClock(parseTimeValue(value));
+  if (child.meters) return fmtDist(Number(child.meters));
+  return child.duration || 'libera';
+}
+const isDistanceUnit = (unit) => unit === 'mt' || unit === 'km';
+// Riepilogo minimal del blocco: "8 x (400 m + 0:30) · 3,2 km · 19:50", "3 x 200 m · 600 m · 3:15", "1,4 km · 10:00"
 function blockSummary(step) {
   const reps = Math.max(1, Number(step.repeats) || 1);
   const children = step.children || [];
@@ -29,16 +44,18 @@ function blockSummary(step) {
   if (!children.length) return `${reps} x ${step.meters ? fmtDist(Number(step.meters)) : (step.duration || 'durata libera')}`;
   const totalMeters = Number(step.meters) || 0;
   const totalSeconds = step.duration ? parseTimeValue(step.duration) : 0;
-  // i metri delle parti a tempo sono stimati dal passo della zona
-  const approx = children.some((child) => isTimeUnit(child.unit)) ? '≈ ' : '';
+  const allDistance = children.every((child) => isDistanceUnit(child.unit));
+  // i metri delle parti a tempo sono stimati dal passo della zona: per difetto
+  const total = totalMeters > 0 ? (allDistance ? fmtDist(totalMeters) : floorDist(totalMeters)) : null;
   const parts = [];
-  if (totalMeters > 0) {
-    parts.push(reps > 1 ? `${reps} x ${approx}${fmtDist(totalMeters / reps)}` : `${approx}${fmtDist(totalMeters)}`);
-    if (reps > 1) parts.push(`totale ${approx}${fmtDist(totalMeters)}`);
-  } else if (totalSeconds > 0) {
-    parts.push(reps > 1 ? `${reps} x ${shortClock(totalSeconds / reps)}` : shortClock(totalSeconds));
+  if (reps > 1 || children.length > 1) {
+    const single = allDistance
+      ? fmtDist(children.reduce((sum, child) => sum + (Number(child.meters) || 0), 0) || totalMeters / reps)
+      : children.length === 1 ? piece(children[0]) : `(${children.map(piece).join(' + ')})`;
+    parts.push(reps > 1 ? `${reps} x ${single}` : single);
   }
-  if (totalSeconds > 0) parts.push(reps > 1 ? `${shortClock(totalSeconds)} in tutto` : (totalMeters > 0 ? shortClock(totalSeconds) : null));
+  if (total) parts.push(total);
+  if (totalSeconds > 0) parts.push(shortClock(totalSeconds));
   return parts.filter(Boolean).join(' · ') || 'durata libera';
 }
 function childSummary(child) {
