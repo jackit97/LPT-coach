@@ -1,3 +1,4 @@
+import { strengthSeconds } from '../lib/duration.js';
 import { Hono } from 'hono';
 import { db } from '../db.js';
 import { authenticate, roleCheck } from '../auth.js';
@@ -134,6 +135,33 @@ async function syncSourceWorkouts(sql, utenteId, includeStrength) {
         WHERE x.workout_id = w.workout_id
       )
   `;
+
+  // durata stimata degli allenamenti di forza ancora da fare (serie x lavoro + recupero), se non indicata
+  if (includeStrength) {
+    const pending = await sql`
+      SELECT w.workout_id, x.nome, x.serie, x.ripetizioni, x.recupero, x.superserie, x.riscaldamento
+      FROM calendar_workouts w JOIN calendar_workout_exercises x ON x.workout_id = w.workout_id
+      WHERE w.utenteid = ${utenteId} AND w.tipo = 'forza' AND w.stato = 'pianificato'
+        AND w.durata_minuti IS NULL AND w.data >= CURRENT_DATE - 1
+      ORDER BY w.workout_id, x.order_index NULLS LAST, x.exercise_id
+    `;
+    const byWorkout = new Map();
+    for (const row of pending) {
+      if (!byWorkout.has(row.workout_id)) byWorkout.set(row.workout_id, []);
+      byWorkout.get(row.workout_id).push(row);
+    }
+    const updates = [...byWorkout.entries()]
+      .map(([id, list]) => ({ id, seconds: strengthSeconds(list) }))
+      .filter((row) => row.seconds > 0)
+      .map((row) => ({ id: row.id, minuti: Math.max(5, Math.round(row.seconds / 60)), secondi: row.seconds }));
+    if (updates.length) {
+      await sql`
+        UPDATE calendar_workouts w SET durata_minuti = u.minuti, durata_secondi = u.secondi
+        FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb) AS u(id int, minuti int, secondi int)
+        WHERE w.workout_id = u.id AND w.durata_minuti IS NULL
+      `;
+    }
+  }
 
     await sql`
       UPDATE calendar_workout_exercises x
@@ -565,6 +593,8 @@ app.put('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
       WHERE calendar_workouts.schedaid = s.schedaid AND calendar_workouts.workout_id = ANY(${futureIds})
     `;
     await sql`DELETE FROM calendar_workout_exercises WHERE workout_id = ANY(${futureIds})`;
+    // esercizi cambiati: la durata stimata si ricalcola alla sync qui sotto
+    await sql`UPDATE calendar_workouts SET durata_minuti = NULL, durata_secondi = NULL WHERE workout_id = ANY(${futureIds}) AND tipo = 'forza'`;
   }
 
   // Scadenza anticipata: tolti gli allenamenti in programma dopo la nuova data

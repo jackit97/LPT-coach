@@ -7,6 +7,8 @@
 //   intervalli ("HIIT" nell'app): ogni esercizio per X secondi di lavoro e Y di pausa, N giri
 // Gli esercizi vengono anche "appiattiti" nella tabella esercizi (statistiche, compatibilita'), con serie = giri del blocco.
 
+import { functionalExerciseSeconds } from './duration.js';
+
 export const BLOCK_TYPES = [
   { key: 'circuito', label: 'Circuito', short: 'Circuito', hint: 'La sequenza di esercizi ripetuta per un numero di giri.' },
   { key: 'emom', label: 'EMOM', short: 'EMOM', hint: 'Ogni minuto (o l\'intervallo scelto) parte l\'esercizio successivo: il tempo che avanza è recupero.' },
@@ -127,17 +129,16 @@ export function intervalSeconds(block) {
   return n ? block.giri * n * ((block.lavoro || 30) + (block.pausa || 0)) : 0;
 }
 
-// durata stimata dei blocchi a tempo (EMOM/AMRAP/cap) + recuperi, in minuti; null se non stimabile
+// durata stimata dei blocchi (EMOM/AMRAP/cap esatti, circuiti stimati dagli esercizi) + recuperi, in minuti
 export function blocksMinutes(blocks) {
   let total = 0;
   for (const block of blocks) {
     if (block.tipo === 'emom' || block.tipo === 'amrap') total += block.minuti || 0;
     else if (block.tipo === 'fortime' && block.cap) total += block.cap;
     else if (block.tipo === 'intervalli') total += intervalSeconds(block) / 60;
-    // circuito fatto solo di esercizi a minuti (es. 5' di riscaldamento): durata nota
-    else if (block.esercizi.length && block.esercizi.every((exercise) => exercise.unit === 'minuti' && Number(String(exercise.amount).replace(',', '.')) > 0)) {
-      total += (block.giri || 1) * block.esercizi.reduce((sum, exercise) => sum + Number(String(exercise.amount).replace(',', '.')), 0);
-    } else return null;
+    // circuito / For Time senza limite: stima da ripetizioni, metri, calorie e minuti degli esercizi
+    else if (block.esercizi.length) total += ((block.giri || 1) * block.esercizi.reduce((sum, exercise) => sum + functionalExerciseSeconds(exercise), 0)) / 60;
+    else return null;
     total += (block.recupero || 0) / 60;
   }
   return total ? Math.round(total) : null;

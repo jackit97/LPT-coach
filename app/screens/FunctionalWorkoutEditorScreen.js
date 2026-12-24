@@ -52,7 +52,9 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
       if (workoutId && data.data) setDate(String(data.data).slice(0, 10));
       setRpe(data.rpe_pianificato ? String(data.rpe_pianificato) : '');
       const minutes = data.durata_minuti || (data.durata_secondi ? Math.round(data.durata_secondi / 60) : null);
-      setDuration(minutes ? String(minutes) : '');
+      // durata uguale alla stima dei blocchi (o vuota) = automatica: si aggiorna mentre si modificano i blocchi
+      const loadedBlocks = blocksOf(data.funzionale_json, data.esercizi);
+      setDuration(minutes && minutes !== blocksMinutes(loadedBlocks) ? String(minutes) : '');
       const loaded = blocksOf(data.funzionale_json, data.esercizi);
       setBlocks(loaded.length ? loaded.map(withKeys) : [newBlock('circuito')]);
     }).catch(() => Alert.alert('Errore', 'Impossibile caricare l\'allenamento'))
@@ -288,9 +290,10 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
       {libraryMode ? <Text style={[styles.loadHint, { color: colors.primary, fontWeight: '600' }]}>Allenamento standard: lo salvi in libreria e poi lo assegni a uno o più atleti.</Text>
         : <><Text style={styles.label}>Data</Text><DateField value={date} onChange={setDate} /></>}
       <Text style={styles.label}>Titolo</Text><TextInput value={title} onChangeText={setTitle} style={styles.input} accessibilityLabel="Titolo" />
-      <Text style={styles.label}>Durata totale (minuti)</Text>
-      <TextInput value={duration} onChangeText={setDuration} keyboardType="numeric" style={styles.input} accessibilityLabel="Durata totale in minuti" />
-      {!duration && !!estimated && <Text style={styles.loadHint}>Stimata dai blocchi: {estimated} min (usata se lasci vuoto)</Text>}
+      <Text style={styles.label}>Durata totale</Text>
+      {!!estimated && <Text style={styles.autoDuration}>⏱ {duration ? `Stima dai blocchi: ${estimated} min` : `${estimated} min, calcolata dai blocchi`}</Text>}
+      <TextInput value={duration} onChangeText={setDuration} keyboardType="numeric" style={styles.input} accessibilityLabel="Durata diversa in minuti" />
+      <Text style={styles.loadHint}>{duration ? 'Durata scritta a mano: cancellala per tornare a quella calcolata.' : 'Si aggiorna da sola mentre aggiungi esercizi. Scrivi un numero solo se vuoi una durata diversa.'}</Text>
       <Text style={styles.label}>Intensità pianificata (RPE)</Text><RpeSelector value={rpe} onChange={setRpe} />
       {!!(duration || estimated) && <Text style={styles.loadHint}>Carico stimato: {trimpFromRpe(duration || estimated, rpe)} TRIMP</Text>}
       <Text style={styles.label}>Descrizione</Text><TextInput value={description} onChangeText={setDescription} style={[styles.input, styles.area]} multiline accessibilityLabel="Descrizione" />
@@ -328,6 +331,7 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  autoDuration: { fontSize: 16, fontWeight: '800', color: colors.primary, marginBottom: spacing.xs },
   screen: { flex: 1, backgroundColor: colors.bg },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
