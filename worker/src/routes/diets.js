@@ -147,8 +147,10 @@ app.get('/', async (c) => {
   const ok = await assertAccessToAthlete(sql, user, utenteId);
   if (!ok) return c.json({ message: 'Accesso negato' }, 403);
 
+  // attiva = 0: bozza (es. dieta appena copiata) che l'atleta non vede finche' il coach non la rende visibile
   const rows = await sql`
-    SELECT * FROM diete WHERE utenteid = ${utenteId} ORDER BY datainizio DESC NULLS LAST, dietaid DESC
+    SELECT * FROM diete WHERE utenteid = ${utenteId} AND (attiva = 1 OR ${user.ruolo !== 'cliente'})
+    ORDER BY datainizio DESC NULLS LAST, dietaid DESC
   `;
   const unread = await unreadDietMessages(sql, user, rows.map((row) => row.dietaid));
   return c.json(rows.map((row) => ({ ...(hideKcal(user, row) ? withoutKcal(row) : row), feedback_da_leggere: unread[row.dietaid] || 0 })));
@@ -257,7 +259,7 @@ app.get('/:id', async (c) => {
 
   const rows = await sql`SELECT * FROM diete WHERE dietaid = ${id}`;
   const diet = rows[0];
-  if (!diet) return c.json({ message: 'Dieta non trovata' }, 404);
+  if (!diet || (user.ruolo === 'cliente' && diet.attiva === 0)) return c.json({ message: 'Dieta non trovata' }, 404);
 
   const ok = await assertAccessToAthlete(sql, user, diet.utenteid);
   if (!ok) return c.json({ message: 'Accesso negato' }, 403);
@@ -313,7 +315,52 @@ app.put('/:id', roleCheck('personal_trainer'), async (c) => {
     RETURNING *
   `;
   if (!updated[0]) return c.json({ message: 'Dieta non trovata' }, 404);
+  // bozza resa visibile: ora l'atleta la vede e riceve l'avviso
+  if (owned.diet.attiva === 0 && updated[0].attiva === 1) {
+    const diet = updated[0];
+    await notify(sql, diet.utenteid, {
+      tipo: 'dieta',
+      mittenteId: c.get('user').userId,
+      titolo: `Nuova dieta: ${diet.nome}`,
+      messaggio: diet.datainizio ? `Valida dal ${fmtDay(diet.datainizio)}${diet.datafine ? ` al ${fmtDay(diet.datafine)}` : ''}` : null,
+      link: { screen: 'DietDetail', params: { dietId: diet.dietaid } },
+    });
+  }
   return c.json(updated[0]);
+});
+
+// POST /diets/:id/copia - il coach copia una dieta (giorni, pasti, alimenti, note, fabbisogno) su un altro
+// atleta o sullo stesso. La copia nasce come bozza non visibile all'atleta: il coach la adatta e poi la pubblica.
+app.post('/:id{[0-9]+}/copia', roleCheck('personal_trainer'), async (c) => {
+  const sql = db(c.env);
+  const user = c.get('user');
+  const id = Number(c.req.param('id'));
+  const source = (await sql`SELECT * FROM diete WHERE dietaid = ${id}`)[0];
+  if (!source) return c.json({ message: 'Dieta non trovata' }, 404);
+  // la dieta di partenza si puo' leggere anche da un atleta non attivo
+  const readable = await sql`SELECT 1 FROM pt_clienti WHERE pt_userid = ${user.userId} AND cliente_userid = ${source.utenteid} AND attivo = 1`;
+  if (!readable.length) return c.json({ message: 'Accesso negato' }, 403);
+  const { utenteId, nome, datainizio, datafine } = await c.req.json().catch(() => ({}));
+  const target = Number(utenteId);
+  if (!target) return c.json({ message: 'Scegli l\'atleta' }, 400);
+  if (!await assertAccessToAthlete(sql, user, target)) return c.json({ message: 'Accesso negato' }, 403);
+  const day = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? value : null);
+  const start = day(datainizio) || source.datainizio;
+  const end = day(datafine) || source.datafine;
+  if (start && end && String(end).slice(0, 10) < String(start).slice(0, 10)) return c.json({ message: 'La fine deve essere dopo l\'inizio' }, 400);
+  const copy = (await sql`
+    INSERT INTO diete (utenteid, nome, datainizio, datafine, attiva, notegenerali, macrototali, fabbisogno_json, mostra_calorie)
+    VALUES (${target}, ${String(nome || '').trim() || source.nome}, ${start}, ${end}, 0, ${source.notegenerali},
+            ${source.macrototali}, ${source.fabbisogno_json}, ${source.mostra_calorie !== false})
+    RETURNING *
+  `)[0];
+  await sql`
+    INSERT INTO pastidieta (dietaid, giorno_settimana, tipopasto, descrizione, alimenti_json)
+    SELECT ${copy.dietaid}, giorno_settimana, tipopasto, descrizione, alimenti_json
+    FROM pastidieta WHERE dietaid = ${id} ORDER BY pastoid
+  `;
+  const meals = await sql`SELECT COUNT(*)::int AS n FROM pastidieta WHERE dietaid = ${copy.dietaid}`;
+  return c.json({ ...copy, pasti_copiati: meals[0].n });
 });
 
 // PUT /diets/:id/meals - coach replaces the meal list

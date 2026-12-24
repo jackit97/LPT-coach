@@ -1,8 +1,11 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Pressable, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Pressable, Alert, TextInput } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useAthlete } from '../context/AthleteContext';
+import DateField from '../components/DateField';
+import { fullName } from '../utils/names';
 import MealIcon from '../components/MealIcon';
 import ChatThread from '../components/ChatThread';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,6 +27,16 @@ export default function DietDetailScreen({ route, navigation }) {
   const [diet, setDiet] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeDay, setActiveDay] = useState(todayDay());
+  // copia della dieta su un altro atleta (pannello nella pagina) e pubblicazione della bozza
+  const { clients, setSelectedAthlete } = useAthlete();
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copyTo, setCopyTo] = useState(null);
+  const [copyName, setCopyName] = useState('');
+  const [copyStart, setCopyStart] = useState('');
+  const [copyEnd, setCopyEnd] = useState('');
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyError, setCopyError] = useState('');
+  const [publishing, setPublishing] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -79,12 +92,49 @@ export default function DietDetailScreen({ route, navigation }) {
   const expired = diet.datafine && String(diet.datafine).slice(0, 10) < today;
   const dayMeals = meals.filter((meal) => meal.giorno_settimana === activeDay).sort((a, b) => MEAL_TYPES.indexOf(a.tipopasto) - MEAL_TYPES.indexOf(b.tipopasto));
 
+  const openCopy = () => {
+    setCopyOpen(true); setCopyError(''); setCopyTo(null);
+    setCopyName(diet.nome || '');
+    setCopyStart(diet.datainizio ? String(diet.datainizio).slice(0, 10) : '');
+    setCopyEnd(diet.datafine ? String(diet.datafine).slice(0, 10) : '');
+  };
+  const doCopy = async () => {
+    if (!copyTo) { setCopyError('Scegli l\'atleta'); return; }
+    setCopyBusy(true); setCopyError('');
+    try {
+      const { data } = await api.post(`/diets/${dietId}/copia`, { utenteId: copyTo.utenteid, nome: copyName, datainizio: copyStart || null, datafine: copyEnd || null });
+      setCopyOpen(false);
+      setSelectedAthlete(copyTo);
+      navigation.push('DietDetail', { dietId: data.dietaid });
+    } catch (error) {
+      setCopyError(error?.response?.data?.message || 'Copia non riuscita');
+    } finally {
+      setCopyBusy(false);
+    }
+  };
+  const publish = async () => {
+    setPublishing(true);
+    try { await api.put(`/diets/${dietId}`, { attiva: true }); await load(); } catch (error) { Alert.alert('Errore', error?.response?.data?.message || 'Non è stato possibile pubblicarla'); } finally { setPublishing(false); }
+  };
+
   return (
     <ScrollView ref={scrollRef} style={styles.screen} contentContainerStyle={styles.content}>
+      {isCoach && diet.attiva === 0 && (
+        <View style={styles.draftBanner}>
+          <Ionicons name="eye-off-outline" size={18} color="#92400E" />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.draftTitle}>Bozza · l'atleta non la vede</Text>
+            <Text style={styles.draftText}>Adatta la dieta (grammature, note) e poi rendila visibile: l'atleta riceverà l'avviso.</Text>
+          </View>
+          <Pressable onPress={publish} disabled={publishing} style={styles.publishBtn}>
+            {publishing ? <ActivityIndicator color="#fff" /> : <Text style={styles.publishText}>Rendi visibile</Text>}
+          </Pressable>
+        </View>
+      )}
       <View style={styles.panel}>
         <View style={styles.titleRow}>
           <Text style={styles.title}>{diet.nome || 'Dieta'}</Text>
-          <Text style={[styles.status, expired ? styles.statusExpired : styles.statusActive]}>{expired ? 'Scaduta' : 'Attiva'}</Text>
+          <Text style={[styles.status, expired ? styles.statusExpired : styles.statusActive, diet.attiva === 0 && styles.statusDraft]}>{diet.attiva === 0 ? 'Bozza' : expired ? 'Scaduta' : 'Attiva'}</Text>
         </View>
         <Text style={typography.caption}>{fmtDate(diet.datainizio)} → {fmtDate(diet.datafine)}{target?.kcal && showKcal ? ` · Obiettivo ${target.kcal} kcal/giorno` : ''}</Text>
         {isCoach && kcalHidden && <Text style={styles.kcalHiddenNote}>Calorie nascoste all'atleta: vede alimenti, grammi e macro.</Text>}
@@ -96,8 +146,35 @@ export default function DietDetailScreen({ route, navigation }) {
             <Text style={[styles.outlineBtnText, { color: colors.primary }]}>{isCoach ? 'Feedback atleta' : 'Scrivi al coach'}</Text>
           </Pressable>
           {isCoach && <Pressable style={styles.outlineBtn} onPress={() => navigation.navigate('DietEditor', { dietId })}><Text style={styles.outlineBtnText}>✎ Modifica</Text></Pressable>}
+          {isCoach && <Pressable style={styles.outlineBtn} onPress={openCopy}><Text style={styles.outlineBtnText}>⧉ Copia su un altro atleta</Text></Pressable>}
           {isCoach && <Pressable style={[styles.outlineBtn, styles.dangerBtn]} onPress={deleteDiet}><Text style={[styles.outlineBtnText, { color: colors.danger }]}>Elimina</Text></Pressable>}
         </View>
+        {isCoach && copyOpen && (
+          <View style={styles.copyBox}>
+            <Text style={styles.copyTitle}>Copia la dieta su…</Text>
+            <View style={styles.copyChips}>
+              {clients.map((client) => (
+                <Pressable key={client.utenteid} onPress={() => setCopyTo(client)} style={[styles.copyChip, copyTo?.utenteid === client.utenteid && styles.copyChipOn]}>
+                  <Text style={[styles.copyChipText, copyTo?.utenteid === client.utenteid && { color: '#fff' }]}>{fullName(client)}{client.utenteid === diet.utenteid ? ' (stesso atleta)' : ''}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.copyLabel}>Nome della nuova dieta</Text>
+            <TextInput value={copyName} onChangeText={setCopyName} style={styles.copyInput} />
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <View style={{ flex: 1 }}><Text style={styles.copyLabel}>Inizio</Text><DateField value={copyStart} onChange={setCopyStart} /></View>
+              <View style={{ flex: 1 }}><Text style={styles.copyLabel}>Fine</Text><DateField value={copyEnd} onChange={setCopyEnd} /></View>
+            </View>
+            <Text style={styles.copyHint}>Vengono copiati giorni, pasti, alimenti, quantità, note e obiettivi. La copia parte come bozza non visibile all'atleta.</Text>
+            {!!copyError && <Text style={styles.copyError}>{copyError}</Text>}
+            <View style={styles.copyActions}>
+              <Pressable onPress={() => setCopyOpen(false)} style={styles.outlineBtn} disabled={copyBusy}><Text style={styles.outlineBtnText}>Annulla</Text></Pressable>
+              <Pressable onPress={doCopy} style={styles.copyConfirm} disabled={copyBusy}>
+                {copyBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.copyConfirmText}>Copia</Text>}
+              </Pressable>
+            </View>
+          </View>
+        )}
       </View>
 
       <View style={styles.panel}>
@@ -195,6 +272,25 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   content: { padding: spacing.md, paddingBottom: 60, maxWidth: 1000, width: '100%', alignSelf: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  draftBanner: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, marginBottom: spacing.md, borderRadius: radius.md, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FCD34D' },
+  draftTitle: { fontWeight: '800', color: '#92400E' },
+  draftText: { fontSize: 12, color: '#92400E', marginTop: 2 },
+  publishBtn: { backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: 8, paddingHorizontal: spacing.md, minWidth: 110, alignItems: 'center' },
+  publishText: { color: '#fff', fontWeight: '800' },
+  statusDraft: { color: '#92400E', backgroundColor: '#FEF3C7' },
+  copyBox: { marginTop: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg },
+  copyTitle: { fontWeight: '800', color: colors.text, marginBottom: spacing.sm },
+  copyChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  copyChip: { borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingVertical: 6, paddingHorizontal: spacing.md, backgroundColor: colors.surface },
+  copyChipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  copyChipText: { fontWeight: '700', color: colors.text },
+  copyLabel: { fontSize: 13, fontWeight: '700', color: colors.text, marginTop: spacing.md, marginBottom: 4 },
+  copyInput: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 10, backgroundColor: colors.surface, fontSize: 15 },
+  copyHint: { fontSize: 12, color: colors.textMuted, marginTop: spacing.md },
+  copyError: { color: colors.danger, fontWeight: '600', marginTop: spacing.sm },
+  copyActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm, marginTop: spacing.md },
+  copyConfirm: { backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: 8, paddingHorizontal: spacing.lg, minWidth: 90, alignItems: 'center' },
+  copyConfirmText: { color: '#fff', fontWeight: '800' },
   panel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, padding: spacing.md, marginBottom: spacing.md },
   panelTitle: { fontSize: 12, fontWeight: '800', letterSpacing: 0.7, color: colors.textMuted, textTransform: 'uppercase', marginBottom: spacing.sm },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },

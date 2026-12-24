@@ -21,6 +21,7 @@ function parseMacros(text) {
 }
 
 function dietStatus(item) {
+  if (item.attiva === 0) return { label: 'Bozza', color: '#92400E', bg: '#FEF3C7', progress: null };
   const today = new Date().toISOString().slice(0, 10);
   const start = item.datainizio ? String(item.datainizio).slice(0, 10) : null;
   const end = item.datafine ? String(item.datafine).slice(0, 10) : null;
