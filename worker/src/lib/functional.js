@@ -4,7 +4,7 @@
 //   emom:     ogni X secondi (di solito 1 minuto) si fa l'esercizio successivo, per M minuti in tutto
 //   amrap:    piu' giri possibili della sequenza in M minuti
 //   fortime:  N giri il prima possibile, con un tempo limite (cap) facoltativo
-//   intervalli: ogni esercizio per X secondi di lavoro e Y di pausa, N giri (stile Tabata)
+//   intervalli ("HIIT" nell'app): ogni esercizio per X secondi di lavoro e Y di pausa, N giri
 // Gli esercizi vengono anche "appiattiti" nella tabella esercizi (statistiche, compatibilita'), con serie = giri del blocco.
 
 export const BLOCK_TYPES = [
@@ -12,7 +12,7 @@ export const BLOCK_TYPES = [
   { key: 'emom', label: 'EMOM', short: 'EMOM', hint: 'Ogni minuto (o l\'intervallo scelto) parte l\'esercizio successivo: il tempo che avanza è recupero.' },
   { key: 'amrap', label: 'AMRAP', short: 'AMRAP', hint: 'Più giri possibili della sequenza nel tempo indicato.' },
   { key: 'fortime', label: 'For Time', short: 'For Time', hint: 'I giri indicati il più velocemente possibile, entro il tempo limite.' },
-  { key: 'intervalli', label: 'Intervalli', short: 'Intervalli', hint: 'Ogni esercizio a tempo: lavoro e pausa fissi (es. 30" + 10"), per i giri indicati. Stile Tabata.' },
+  { key: 'intervalli', label: 'HIIT', short: 'HIIT', hint: 'Ogni esercizio a tempo: lavoro e pausa fissi (es. 30" + 10"), per i giri indicati.' },
 ];
 export const UNITS = ['ripetizioni', 'metri', 'minuti', 'calorie'];
 const SUFFIX = { metri: 'm', minuti: 'min', calorie: 'kcal' };
