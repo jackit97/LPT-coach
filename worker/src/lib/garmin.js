@@ -437,6 +437,7 @@ function buildCircuitWorkout(workout, exercises) {
  *  circuito / For Time -> esercizi in sequenza ripetuti per i giri (blocco "ripeti")
  *  EMOM -> un passo a tempo per esercizio, lungo quanto l'intervallo, ripetuto fino a riempire i minuti
  *  AMRAP -> un unico passo a tempo con la sequenza nella descrizione (i giri li conta l'atleta)
+ *  Intervalli -> per ogni esercizio un passo di lavoro a tempo + una pausa a tempo, ripetuti per i giri
  *  recupero dopo il blocco -> passo di recupero a tempo
  */
 function buildBlocksWorkout(workout, blocks) {
@@ -480,6 +481,21 @@ function buildBlocksWorkout(workout, blocks) {
         durationType: 'TIME', durationValue: every, durationValueType: null,
       }));
       if (rounds > 1) out.push(repeatOf(rounds, steps));
+      else out.push(...steps());
+    } else if (block.tipo === 'intervalli') {
+      // ogni esercizio: passo a tempo di lavoro + pausa a tempo (l'orologio li fa partire e chiudere da solo)
+      const work = block.lavoro || 30;
+      const pause = block.pausa || 0;
+      const steps = () => rows.flatMap((row, index) => {
+        const step = {
+          ...exerciseStep(row),
+          description: cleanText(`${index === 0 ? `${title} · ` : ''}${block.esercizi[index].nome}${row.note ? ` · ${row.note}` : ''}`, 512),
+          durationType: 'TIME', durationValue: work, durationValueType: null,
+        };
+        if (!pause) return [step];
+        return [step, { ...emptyStep, type: 'WorkoutStep', stepOrder: (order += 1), intensity: 'REST', description: 'Pausa', durationType: 'TIME', durationValue: pause, targetType: 'OPEN' }];
+      });
+      if (block.giri > 1) out.push(repeatOf(block.giri, steps));
       else out.push(...steps());
     } else {
       const prefix = block.tipo === 'fortime' ? `${title} · ` : '';

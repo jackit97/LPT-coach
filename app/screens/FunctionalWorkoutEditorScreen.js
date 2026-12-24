@@ -12,6 +12,9 @@ import { colors, spacing, radius, typography } from '../theme';
 import ExerciseSuggestions from '../components/ExerciseSuggestions';
 
 // Intervalli EMOM e recuperi tra i blocchi (secondi)
+// intervalli (stile Tabata): secondi di lavoro e di pausa per esercizio
+const INTERVAL_WORK = [10, 15, 20, 30, 40, 45, 60, 90, 120];
+const INTERVAL_PAUSE = [0, 5, 10, 15, 20, 30, 45, 60];
 const EMOM_EVERY = [30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 420, 480, 540, 600];
 const BLOCK_REST = [0, 60, 90, 120, 180, 300];
 const fmtSec = (seconds) => (!seconds ? 'Nessuno' : seconds % 60 === 0 ? `${seconds / 60}'` : seconds > 60 ? `${Math.floor(seconds / 60)}'${seconds % 60}"` : `${seconds}"`);
@@ -71,7 +74,7 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
   const changeType = (bi, tipo) => setBlocks((current) => current.map((block, index) => {
     if (index !== bi) return block;
     const defaults = emptyBlock(tipo);
-    return { ...block, tipo, minuti: block.minuti || defaults.minuti, ogni: block.ogni || 60, giri: block.giri || 1 };
+    return { ...block, tipo, minuti: block.minuti || defaults.minuti, ogni: block.ogni || 60, giri: block.giri || 1, lavoro: block.lavoro || defaults.lavoro, pausa: block.pausa ?? defaults.pausa };
   }));
   const moveBlock = (bi, delta) => setBlocks((current) => {
     const to = bi + delta;
@@ -164,7 +167,7 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
         <TextInput value={block.nome} onChangeText={(value) => updateBlock(bi, { nome: value })} style={styles.input} accessibilityLabel="Nome del blocco" />
 
         <View style={styles.paramsRow}>
-          {(block.tipo === 'circuito' || block.tipo === 'fortime') && (
+          {(block.tipo === 'circuito' || block.tipo === 'fortime' || block.tipo === 'intervalli') && (
             <View style={styles.param}>
               <Text style={styles.label}>Giri</Text>
               <ValuePicker value={String(block.giri || 1)} field="repeats" label="Giri" onChange={(value) => updateBlock(bi, { giri: Math.max(1, Number(value) || 1) })} />
@@ -206,6 +209,33 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
             {block.esercizi.filter((exercise) => exercise.nome.trim()).length > 1 && (
               <Text style={styles.typeHint}>Gli esercizi si alternano: {fmtSec(block.ogni)} il primo, {fmtSec(block.ogni)} il secondo e così via.</Text>
             )}
+          </>
+        )}
+
+        {block.tipo === 'intervalli' && (
+          <>
+            <Text style={styles.label}>Lavoro per esercizio</Text>
+            <View style={styles.chipsRow}>
+              {INTERVAL_WORK.map((seconds) => (
+                <Pressable key={seconds} style={[styles.smallChip, block.lavoro === seconds && styles.smallChipActive]} onPress={() => updateBlock(bi, { lavoro: seconds })}>
+                  <Text style={[styles.smallChipText, block.lavoro === seconds && styles.smallChipTextActive]}>{fmtSec(seconds)}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.label}>Pausa tra un esercizio e l'altro</Text>
+            <View style={styles.chipsRow}>
+              {INTERVAL_PAUSE.map((seconds) => (
+                <Pressable key={seconds} style={[styles.smallChip, (block.pausa || 0) === seconds && styles.smallChipActive]} onPress={() => updateBlock(bi, { pausa: seconds })}>
+                  <Text style={[styles.smallChipText, (block.pausa || 0) === seconds && styles.smallChipTextActive]}>{fmtSec(seconds)}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {(() => {
+              const n = block.esercizi.filter((exercise) => exercise.nome.trim()).length;
+              if (!n) return null;
+              const total = (block.giri || 1) * n * ((block.lavoro || 30) + (block.pausa || 0));
+              return <Text style={styles.typeHint}>{block.giri || 1} giri × {n} esercizi × ({fmtSec(block.lavoro || 30)} + {block.pausa ? fmtSec(block.pausa) : '0"'}) = {fmtSec(total)}. Il valore dell'esercizio è facoltativo (es. ripetizioni da raggiungere).</Text>;
+            })()}
           </>
         )}
 

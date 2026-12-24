@@ -4,6 +4,7 @@
 //   emom:     ogni X secondi (di solito 1 minuto) si fa l'esercizio successivo, per M minuti in tutto
 //   amrap:    piu' giri possibili della sequenza in M minuti
 //   fortime:  N giri il prima possibile, con un tempo limite (cap) facoltativo
+//   intervalli: ogni esercizio per X secondi di lavoro e Y di pausa, N giri (stile Tabata)
 // Gli esercizi vengono anche "appiattiti" nella tabella esercizi (statistiche, compatibilita'), con serie = giri del blocco.
 
 export const BLOCK_TYPES = [
@@ -11,6 +12,7 @@ export const BLOCK_TYPES = [
   { key: 'emom', label: 'EMOM', short: 'EMOM', hint: 'Ogni minuto (o l\'intervallo scelto) parte l\'esercizio successivo: il tempo che avanza è recupero.' },
   { key: 'amrap', label: 'AMRAP', short: 'AMRAP', hint: 'Più giri possibili della sequenza nel tempo indicato.' },
   { key: 'fortime', label: 'For Time', short: 'For Time', hint: 'I giri indicati il più velocemente possibile, entro il tempo limite.' },
+  { key: 'intervalli', label: 'Intervalli', short: 'Intervalli', hint: 'Ogni esercizio a tempo: lavoro e pausa fissi (es. 30" + 10"), per i giri indicati. Stile Tabata.' },
 ];
 export const UNITS = ['ripetizioni', 'metri', 'minuti', 'calorie'];
 const SUFFIX = { metri: 'm', minuti: 'min', calorie: 'kcal' };
@@ -21,7 +23,7 @@ const int = (value, min, max, fallback) => {
 };
 const str = (value, max) => String(value ?? '').trim().slice(0, max);
 
-export const emptyBlock = (tipo = 'circuito') => ({ tipo, nome: '', giri: 1, minuti: tipo === 'emom' ? 10 : tipo === 'amrap' ? 12 : null, ogni: 60, cap: null, recupero: 0, esercizi: [] });
+export const emptyBlock = (tipo = 'circuito') => ({ tipo, nome: '', giri: tipo === 'intervalli' ? 3 : 1, minuti: tipo === 'emom' ? 10 : tipo === 'amrap' ? 12 : null, ogni: 60, cap: null, recupero: 0, lavoro: tipo === 'intervalli' ? 30 : null, pausa: tipo === 'intervalli' ? 10 : null, esercizi: [] });
 
 // pulizia/normalizzazione (anche dei dati arrivati dal client)
 export function normalizeBlocks(input) {
@@ -31,11 +33,14 @@ export function normalizeBlocks(input) {
     return {
       tipo,
       nome: str(block?.nome, 80),
-      giri: tipo === 'circuito' || tipo === 'fortime' ? int(block?.giri, 1, 50, 1) : 1,
+      giri: tipo === 'circuito' || tipo === 'fortime' || tipo === 'intervalli' ? int(block?.giri, 1, 50, 1) : 1,
       minuti: tipo === 'emom' || tipo === 'amrap' ? int(block?.minuti, 1, 120, tipo === 'emom' ? 10 : 12) : null,
       ogni: tipo === 'emom' ? int(block?.ogni, 10, 600, 60) : null,
       cap: tipo === 'fortime' ? int(block?.cap, 1, 180, null) : null,
       recupero: int(block?.recupero, 0, 1800, 0),
+      // intervalli: secondi di lavoro per esercizio e di pausa tra un esercizio e l'altro
+      lavoro: tipo === 'intervalli' ? int(block?.lavoro, 5, 600, 30) : null,
+      pausa: tipo === 'intervalli' ? int(block?.pausa, 0, 600, 10) : null,
       esercizi: (Array.isArray(block?.esercizi) ? block.esercizi : [])
         .filter((exercise) => str(exercise?.nome, 100))
         .slice(0, 30)
@@ -102,6 +107,7 @@ export function blockTitle(block) {
   if (block.tipo === 'emom') return `${label} ${block.minuti}'${block.ogni && block.ogni !== 60 ? ` · ogni ${fmtSeconds(block.ogni)}` : ''}`;
   if (block.tipo === 'amrap') return `${label} ${block.minuti}'`;
   if (block.tipo === 'fortime') return `${label}${block.giri > 1 ? ` · ${block.giri} giri` : ''}${block.cap ? ` · cap ${block.cap}'` : ''}`;
+  if (block.tipo === 'intervalli') return `${label} · ${block.giri} ${block.giri === 1 ? 'giro' : 'giri'} · ${fmtSeconds(block.lavoro || 30)} lavoro / ${block.pausa ? fmtSeconds(block.pausa) : '0"'} pausa`;
   return block.giri > 1 ? `${label} · ${block.giri} giri` : `${label} · 1 giro`;
 }
 
@@ -115,13 +121,23 @@ export const exerciseText = (exercise) => {
 
 export const restText = (seconds) => (seconds ? `Recupero ${fmtSeconds(seconds)}` : '');
 
+// intervalli: (lavoro + pausa) per ogni esercizio di ogni giro (il recupero del blocco si aggiunge dopo, come per gli altri)
+export function intervalSeconds(block) {
+  const n = block.esercizi?.length || 0;
+  return n ? block.giri * n * ((block.lavoro || 30) + (block.pausa || 0)) : 0;
+}
+
 // durata stimata dei blocchi a tempo (EMOM/AMRAP/cap) + recuperi, in minuti; null se non stimabile
 export function blocksMinutes(blocks) {
   let total = 0;
   for (const block of blocks) {
     if (block.tipo === 'emom' || block.tipo === 'amrap') total += block.minuti || 0;
     else if (block.tipo === 'fortime' && block.cap) total += block.cap;
-    else return null;
+    else if (block.tipo === 'intervalli') total += intervalSeconds(block) / 60;
+    // circuito fatto solo di esercizi a minuti (es. 5' di riscaldamento): durata nota
+    else if (block.esercizi.length && block.esercizi.every((exercise) => exercise.unit === 'minuti' && Number(String(exercise.amount).replace(',', '.')) > 0)) {
+      total += (block.giri || 1) * block.esercizi.reduce((sum, exercise) => sum + Number(String(exercise.amount).replace(',', '.')), 0);
+    } else return null;
     total += (block.recupero || 0) / 60;
   }
   return total ? Math.round(total) : null;
