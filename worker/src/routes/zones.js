@@ -134,6 +134,14 @@ app.post('/tests/results', async (c) => {
   const result = previous[0]
     ? await sql`UPDATE athlete_test_results SET test_date = ${testDate}, raw_result = ${String(rawResult)}, notes = ${notes || null}, computed_zones = ${JSON.stringify(zones)}::jsonb, is_active = true WHERE test_result_id = ${previous[0].test_result_id} RETURNING *`
     : await sql`INSERT INTO athlete_test_results (athlete_id, test_type_id, test_date, raw_result, notes, computed_zones, is_active) VALUES (${targetId}, ${testTypeId}, ${testDate}, ${String(rawResult)}, ${notes || null}, ${JSON.stringify(zones)}::jsonb, true) RETURNING *`;
+  // I risultati vecchi dello stesso test possono essere ancora la fonte delle zone salvate: prima si sgancia il riferimento
+  await sql`
+    UPDATE training_zone_sets SET source_test_result_id = NULL
+    WHERE source_test_result_id IN (
+      SELECT test_result_id FROM athlete_test_results
+      WHERE athlete_id = ${targetId} AND test_type_id = ${testTypeId} AND test_result_id <> ${result[0].test_result_id}
+    )
+  `;
   await sql`DELETE FROM athlete_test_results WHERE athlete_id = ${targetId} AND test_type_id = ${testTypeId} AND test_result_id <> ${result[0].test_result_id}`;
   // Le zone calcolate dal test sostituiscono solo il proprio gruppo (passo, potenza, FC, nuoto)
   const { sport: _sport, ...computedGroups } = zones;
