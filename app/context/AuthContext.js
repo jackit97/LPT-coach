@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
 import api, { TOKEN_KEY, setOnSessionExpired } from '../api/client';
+import { forgetPushOnServer } from '../utils/push';
 
 const AuthContext = createContext(null);
 
@@ -99,7 +100,10 @@ export function AuthProvider({ children }) {
     return data.user;
   }, []);
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async ({ expired = false } = {}) => {
+    // il dispositivo non riceve piu' le notifiche push di questo account (al massimo 3 s di attesa);
+    // con la sessione scaduta il server rifiuterebbe comunque la richiesta
+    if (!expired) await Promise.race([forgetPushOnServer().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]);
     await AsyncStorage.removeItem(TOKEN_KEY);
     await AsyncStorage.removeItem(USER_KEY);
     setUser(null);
@@ -111,7 +115,7 @@ export function AuthProvider({ children }) {
     setProfileComplete(true);
   }, []);
   // il server ha chiuso la sessione (password cambiata, account eliminato): si torna all'accesso
-  useEffect(() => { setOnSessionExpired(() => { logout(); }); return () => setOnSessionExpired(null); }, [logout]);
+  useEffect(() => { setOnSessionExpired(() => { logout({ expired: true }); }); return () => setOnSessionExpired(null); }, [logout]);
 
   const value = useMemo(() => ({
     user, loading, login, register, acceptInvite, resetPassword, logout, isCoach: user?.ruolo === 'personal_trainer',

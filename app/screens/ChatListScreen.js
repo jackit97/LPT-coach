@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationsContext';
+import PushToggle from '../components/PushToggle';
 import { colors, spacing, radius, typography } from '../theme';
 
 const initials = (name) => String(name || '').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('') || '?';
@@ -54,6 +55,7 @@ export default function ChatListScreen({ navigation }) {
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
       <Text style={typography.h2}>Chat</Text>
       <Text style={styles.hint}>{isCoach ? 'Scrivi ai tuoi atleti. I messaggi non letti sono evidenziati.' : 'Scrivi al tuo coach.'}</Text>
+      <PushToggle compact />
       {!!error && <Text style={styles.error}>{error}</Text>}
       {!threads.length && !error && (
         <Text style={styles.empty}>{isCoach ? 'Non hai ancora atleti collegati.' : 'Non sei ancora collegato a un coach.'}</Text>

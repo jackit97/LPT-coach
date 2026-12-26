@@ -73,3 +73,36 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
+// ---------- Notifiche push ----------
+// Il worker invia { title, body, tag, link }: una notifica per mittente (tag), aggiornata ai messaggi successivi.
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = { body: event.data ? event.data.text() : '' }; }
+  const title = data.title || 'LPT Coach';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: data.body || '',
+    tag: data.tag || undefined,
+    renotify: Boolean(data.tag),
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    data: { link: data.link || null },
+  }));
+});
+
+// Tocco sulla notifica: porta in primo piano l'app (o la apre) sulla schermata collegata
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const link = event.notification.data && event.notification.data.link;
+  const url = link ? `/?apri=${encodeURIComponent(JSON.stringify(link))}` : '/';
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const client = windows.find((item) => new URL(item.url).origin === self.location.origin);
+    if (client) {
+      await client.focus();
+      if (link) client.postMessage({ type: 'OPEN_LINK', link });
+      return;
+    }
+    await self.clients.openWindow(url);
+  })());
+});

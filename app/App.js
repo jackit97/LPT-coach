@@ -1,6 +1,6 @@
 import React from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { View, ActivityIndicator, Pressable, Text, TextInput, Platform, useWindowDimensions, Alert, Linking } from 'react-native';
@@ -96,6 +96,7 @@ import DevErrorsScreen from './screens/dev/DevErrorsScreen';
 import DevFeedbackScreen from './screens/dev/DevFeedbackScreen';
 import ChatListScreen from './screens/ChatListScreen';
 import ChatScreen from './screens/ChatScreen';
+import { syncPush } from './utils/push';
 import { installGlobalErrorHandlers, reportError, setCurrentScreen } from './utils/errorReporter';
 import { NotificationsProvider, useNotifications } from './context/NotificationsContext';
 import { useAthlete } from './context/AthleteContext';
@@ -480,8 +481,45 @@ const DevHomeStack = devStack('DevHome', DevDashboardScreen, 'Developer');
 const DevErrorsStack = devStack('DevErrors', DevErrorsScreen, 'Errori');
 const DevFeedbackStack = devStack('DevFeedback', DevFeedbackScreen, 'Segnalazioni');
 
+const navigationRef = createNavigationContainerRef();
+
+// Tocco su una notifica push: il service worker apre l'app con ?apri=<link> oppure, se e' gia' aperta,
+// le manda il messaggio OPEN_LINK. Il link ha la forma { screen, params } come le notifiche in app.
+const PUSH_TARGET_TABS = { Chat: 'ChatTab' };
+function openPushLink(link) {
+  if (!link?.screen) return;
+  const go = (attempt = 0) => {
+    if (!navigationRef.isReady()) { if (attempt < 20) setTimeout(() => go(attempt + 1), 250); return; }
+    const tab = PUSH_TARGET_TABS[link.screen];
+    if (tab) navigationRef.navigate(tab, { screen: link.screen, params: link.params || {}, initial: false });
+    else navigationRef.navigate('NotificationsTab', { screen: 'NotificationsHome' });
+  };
+  go();
+}
+
+function usePushLinks() {
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return undefined;
+    syncPush();
+    try {
+      const url = new URL(window.location.href);
+      const raw = url.searchParams.get('apri');
+      if (raw) {
+        url.searchParams.delete('apri');
+        window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+        openPushLink(JSON.parse(raw));
+      }
+    } catch { /* link non valido */ }
+    if (!('serviceWorker' in navigator)) return undefined;
+    const onMessage = (event) => { if (event.data?.type === 'OPEN_LINK') openPushLink(event.data.link); };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, []);
+}
+
 function MainTabs() {
   const { isCoach, isDeveloper, enduranceEnabled, dietEnabled, strengthEnabled, progressEnabled } = useAuth();
+  usePushLinks();
   const { width } = useWindowDimensions();
   const compact = width < 700;
   return (
@@ -755,7 +793,7 @@ export default function App() {
       <AppUpdater />
       <AuthProvider>
         <RestTimerProvider>
-          <NavigationContainer onStateChange={(state) => setCurrentScreen(routeName(state))}>
+          <NavigationContainer ref={navigationRef} onStateChange={(state) => setCurrentScreen(routeName(state))}>
             <StatusBar style="light" />
             <RootNavigator />
           </NavigationContainer>

@@ -29,6 +29,9 @@ APP_URL = "https://lpt-coach.pages.dev"
 EMAIL_PROVIDER = "brevo"
 EMAIL_FROM = "filippocavallini.coach@gmail.com"
 EMAIL_FROM_NAME = "LPT Coach"
+# Notifiche push (PWA): chiavi generate con `npx web-push generate-vapid-keys`, da impostare come secret:
+#   npx wrangler secret put VAPID_PUBLIC_KEY   e   npx wrangler secret put VAPID_PRIVATE_KEY
+VAPID_SUBJECT = "mailto:filippocavallini.coach@gmail.com"
 # Garmin Connect Developer Program: le chiavi vanno come secret
 #   npx wrangler secret put GARMIN_CLIENT_ID
 #   npx wrangler secret put GARMIN_CLIENT_SECRET

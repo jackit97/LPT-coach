@@ -7,6 +7,7 @@ import DeleteAccount from '../components/DeleteAccount';
 import { useAuth } from '../context/AuthContext';
 import { colors, spacing, radius, typography } from '../theme';
 import { fullName, initials } from '../utils/names';
+import PushToggle from '../components/PushToggle';
 
 export default function ProfileScreen({ navigation }) {
   const { user, logout, isCoach: coachRole, isDeveloper, enduranceEnabled, profileComplete, refreshAccountStatus, account, setAccount } = useAuth();
@@ -238,6 +239,7 @@ export default function ProfileScreen({ navigation }) {
           </View>
         )}
       </View>
+      {!isDeveloper && <PushToggle />}
       <View style={styles.linksRow}>
         {!isDeveloper && <Pressable onPress={() => navigation?.navigate('Feedback')}><Text style={styles.linkText}>Feedback / errori app</Text></Pressable>}
         <Pressable onPress={() => navigation?.navigate('Privacy')}><Text style={styles.linkText}>Privacy</Text></Pressable>

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { db } from '../db.js';
 import { authenticate } from '../auth.js';
 import { userName } from '../lib/notify.js';
+import { pushToUser } from '../lib/webpush.js';
 
 // Chat libera coach-atleta (solo testo). Una conversazione per coppia coach/atleta collegati.
 // Il coach parla con i suoi atleti (anche non attivi, in sola lettura); l'atleta con i suoi coach.
@@ -133,6 +134,14 @@ app.post('/:withId{[0-9]+}/messages', async (c) => {
     RETURNING message_id, da_coach, testo, created_at
   `)[0];
   await notifyChat(sql, pair.otherId, user.userId, text);
+  // push sul telefono dell'altra parte, inviata dopo la risposta per non rallentare l'invio
+  const push = (async () => pushToUser(sql, c.env, pair.otherId, {
+    title: await userName(sql, user.userId),
+    body: text.slice(0, 180),
+    tag: `chat-${user.userId}`,
+    link: { screen: 'Chat', params: { withId: user.userId } },
+  }, { topic: `chat${user.userId}` }))();
+  try { c.executionCtx.waitUntil(push); } catch { await push; }
   return c.json({ ...message, mio: true }, 201);
 });
 
