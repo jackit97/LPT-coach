@@ -936,3 +936,16 @@ CREATE INDEX IF NOT EXISTS idx_auth_attempts_chiave ON lptapp.auth_attempts (chi
 ALTER TABLE lptapp.utenti ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 0;
 ALTER TABLE lptapp.pt_clienti ADD COLUMN IF NOT EXISTS richiesta_at TIMESTAMPTZ;
 ALTER TABLE lptapp.esercizifull ADD COLUMN IF NOT EXISTS creato_da INT REFERENCES lptapp.utenti(utenteid) ON DELETE SET NULL;
+
+-- Chat coach-atleta (migrazione 20261226_chat.sql)
+CREATE TABLE IF NOT EXISTS lptapp.chat_messages (
+  message_id SERIAL PRIMARY KEY,
+  coach_id INT NOT NULL REFERENCES lptapp.utenti(utenteid) ON DELETE CASCADE,
+  athlete_id INT NOT NULL REFERENCES lptapp.utenti(utenteid) ON DELETE CASCADE,
+  da_coach BOOLEAN NOT NULL,
+  testo TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  letto_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_coppia ON lptapp.chat_messages(coach_id, athlete_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_non_letti ON lptapp.chat_messages(athlete_id, coach_id) WHERE letto_at IS NULL;

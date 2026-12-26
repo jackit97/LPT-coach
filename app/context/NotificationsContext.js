@@ -4,23 +4,25 @@ import api from '../api/client';
 import { useAuth } from './AuthContext';
 
 // Conteggio notifiche non lette condiviso tra campanella e schermata Notifiche.
-const NotificationsContext = createContext({ unread: 0, refresh: () => {}, setUnread: () => {} });
+const NotificationsContext = createContext({ unread: 0, chatUnread: 0, refresh: () => {}, setUnread: () => {}, setChatUnread: () => {} });
 const POLL_MS = 60 * 1000;
 
 export function NotificationsProvider({ children }) {
   const { user } = useAuth();
   const [unread, setUnread] = useState(0);
+  const [chatUnread, setChatUnread] = useState(0);
 
   const refresh = useCallback(async () => {
     if (!user) return;
     try {
       const { data } = await api.get('/notifications/unread-count');
       setUnread(data?.unread || 0);
+      setChatUnread(data?.chat || 0);
     } catch { /* offline o migration non applicata */ }
   }, [user]);
 
   useEffect(() => {
-    if (!user) { setUnread(0); return undefined; }
+    if (!user) { setUnread(0); setChatUnread(0); return undefined; }
     refresh();
     const timer = setInterval(() => {
       const hidden = Platform.OS === 'web' && typeof document !== 'undefined' && document.visibilityState === 'hidden';
@@ -45,7 +47,7 @@ export function NotificationsProvider({ children }) {
     } catch { /* ignore */ }
   }, [unread]);
 
-  const value = useMemo(() => ({ unread, refresh, setUnread }), [unread, refresh]);
+  const value = useMemo(() => ({ unread, chatUnread, refresh, setUnread, setChatUnread }), [unread, chatUnread, refresh]);
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>;
 }
 

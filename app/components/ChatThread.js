@@ -16,7 +16,7 @@ const fmt = (value) => {
     : date.toLocaleString('it-IT', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 };
 
-export default function ChatThread({ load: loadThread, send: sendMessage, placeholder = 'Scrivi un messaggio', emptyText = null, onChanged, reloadKey }) {
+export default function ChatThread({ load: loadThread, send: sendMessage, placeholder = 'Scrivi un messaggio', emptyText = null, onChanged, reloadKey, readOnly = false }) {
   const [thread, setThread] = useState(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -76,7 +76,7 @@ export default function ChatThread({ load: loadThread, send: sendMessage, placeh
         );
       })}
       {!!thread.error && <Text style={styles.error}>{thread.error}</Text>}
-      <View style={styles.composer}>
+      {!readOnly && <View style={styles.composer}>
         <TextInput
           value={text}
           onChangeText={setText}
@@ -88,7 +88,7 @@ export default function ChatThread({ load: loadThread, send: sendMessage, placeh
         <Pressable style={[styles.send, (!text.trim() || sending) && { opacity: 0.5 }]} onPress={send} disabled={!text.trim() || sending} accessibilityLabel="Invia">
           {sending ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="send" size={16} color="#fff" />}
         </Pressable>
-      </View>
+      </View>}
     </View>
   );
 }

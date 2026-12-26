@@ -35,6 +35,7 @@ const TARGET_TABS = {
   PaymentsHome: 'PaymentsTab',
   DevFeedback: 'DevFeedbackTab',
   Anamnesis: 'HomeTab',
+  Chat: 'ChatTab',
 };
 
 function timeAgo(value) {

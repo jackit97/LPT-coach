@@ -94,6 +94,8 @@ import ConsentScreen from './screens/ConsentScreen';
 import DevDashboardScreen from './screens/dev/DevDashboardScreen';
 import DevErrorsScreen from './screens/dev/DevErrorsScreen';
 import DevFeedbackScreen from './screens/dev/DevFeedbackScreen';
+import ChatListScreen from './screens/ChatListScreen';
+import ChatScreen from './screens/ChatScreen';
 import { installGlobalErrorHandlers, reportError, setCurrentScreen } from './utils/errorReporter';
 import { NotificationsProvider, useNotifications } from './context/NotificationsContext';
 import { useAthlete } from './context/AthleteContext';
@@ -152,6 +154,21 @@ function NotificationBell({ navigation }) {
   );
 }
 
+// Chat coach-atleta, con il numero di messaggi non letti
+function ChatButton({ navigation }) {
+  const { chatUnread } = useNotifications();
+  return (
+    <Pressable onPress={() => navigation.navigate('ChatTab', { screen: 'ChatList' })} style={{ paddingHorizontal: 8 }} hitSlop={8} accessibilityLabel="Chat">
+      <Ionicons name={chatUnread ? 'chatbubbles' : 'chatbubbles-outline'} size={25} color={colors.textInverse} />
+      {chatUnread > 0 && (
+        <View style={{ position: 'absolute', top: -4, right: 2, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: '#EF4444', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderWidth: 2, borderColor: colors.primary }}>
+          <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>{chatUnread > 99 ? '99+' : chatUnread}</Text>
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
 function ProfileButton({ navigation }) {
   return (
     <Pressable onPress={() => navigation.navigate('Profile')} style={{ paddingHorizontal: 8 }} hitSlop={8} accessibilityLabel="Profilo">
@@ -161,8 +178,10 @@ function ProfileButton({ navigation }) {
 }
 
 function HeaderActions({ navigation }) {
+  const { isDeveloper } = useAuth();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      {!isDeveloper && <ChatButton navigation={navigation} />}
       <NotificationBell navigation={navigation} />
       <ProfileButton navigation={navigation} />
     </View>
@@ -420,6 +439,18 @@ function NotificationsStack() {
   );
 }
 
+function ChatStack() {
+  return (
+    <Stack.Navigator screenOptions={screenOptions}>
+      <Stack.Screen name="ChatList" component={ChatListScreen} options={{ title: 'Chat' }} />
+      <Stack.Screen name="Chat" component={ChatScreen} options={({ route }) => ({ title: route.params?.nome || 'Chat' })} />
+      <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profilo' }} />
+      <Stack.Screen name="Feedback" component={FeedbackScreen} options={{ title: 'Feedback / errori app' }} />
+      <Stack.Screen name="Privacy" component={PrivacyScreen} options={{ title: 'Privacy' }} />
+    </Stack.Navigator>
+  );
+}
+
 function MoreStack() {
   return (
     <Stack.Navigator screenOptions={screenOptions}>
@@ -518,6 +549,7 @@ function MainTabs() {
           <Tab.Screen name="VideosTab" component={VideosStack} options={hiddenTab('Video tutorial')} />
           <Tab.Screen name="ExercisesTab" component={ExercisesStack} options={hiddenTab('Esercizi')} />
           <Tab.Screen name="NotificationsTab" component={NotificationsStack} options={hiddenTab('Notifiche')} />
+          <Tab.Screen name="ChatTab" component={ChatStack} options={hiddenTab('Chat')} />
         </>
       ) : (
         <>
@@ -533,6 +565,7 @@ function MainTabs() {
           {progressEnabled && <Tab.Screen name="ChecksTab" component={ChecksStack} options={hiddenTab('Check')} />}
           {progressEnabled && <Tab.Screen name="BodyTab" component={BodyStack} options={hiddenTab('Valutazione corporea')} />}
           <Tab.Screen name="NotificationsTab" component={NotificationsStack} options={hiddenTab('Notifiche')} />
+          <Tab.Screen name="ChatTab" component={ChatStack} options={hiddenTab('Chat')} />
           <Tab.Screen name="PaymentsTab" component={PaymentsStack} options={hiddenTab('Pagamenti')} />
         </>
       )}

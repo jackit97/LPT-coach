@@ -33,7 +33,15 @@ app.get('/unread-count', async (c) => {
   const user = c.get('user');
   const sql = db(c.env);
   const rows = await sql`SELECT COUNT(*)::int AS n FROM notifiche WHERE utenteid = ${user.userId} AND letta = false`;
-  return c.json({ unread: rows[0]?.n || 0 });
+  // messaggi di chat non letti (badge dell'icona chat); 0 se la migrazione 20261226 non e' ancora applicata
+  let chat = 0;
+  try {
+    const chatRows = user.ruolo === 'cliente'
+      ? await sql`SELECT COUNT(*)::int AS n FROM chat_messages WHERE athlete_id = ${user.userId} AND da_coach AND letto_at IS NULL`
+      : await sql`SELECT COUNT(*)::int AS n FROM chat_messages WHERE coach_id = ${user.userId} AND NOT da_coach AND letto_at IS NULL`;
+    chat = chatRows[0]?.n || 0;
+  } catch { chat = 0; }
+  return c.json({ unread: rows[0]?.n || 0, chat });
 });
 
 app.post('/read-all', async (c) => {
