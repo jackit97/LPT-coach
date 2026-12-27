@@ -98,6 +98,7 @@ export default function EnduranceWorkoutEditorScreen({ route, navigation }) {
   const isEdit = Boolean(workoutId);
   // Modalita' libreria: allenamento standard senza atleta ne' data
   const libraryTemplateId = route.params?.libraryTemplateId || null;
+  const planOnly = !!route.params?.planOnly; // versione usata solo in un piano: non compare nella libreria
   const libraryMode = !!route.params?.libraryMode || !!libraryTemplateId;
   const { targetUserId, selectedAthlete } = useAthlete();
 
@@ -583,13 +584,13 @@ export default function EnduranceWorkoutEditorScreen({ route, navigation }) {
       {/* COACHPEAKING TOP BAR */}
       <View style={styles.topBar}>
         <Pressable onPress={() => navigation.goBack()} style={styles.backLink}>
-          <Text style={styles.backLinkText}>{libraryMode ? '‹ Annulla e torna alla libreria' : '‹ Annulla e torna al calendario'}</Text>
+          <Text style={styles.backLinkText}>{planOnly ? '‹ Annulla e torna al piano' : libraryMode ? '‹ Annulla e torna alla libreria' : '‹ Annulla e torna al calendario'}</Text>
         </Pressable>
         <Pressable style={styles.saveTopBtn} onPress={saveWorkout} disabled={saving}>
           {saving ? (
             <ActivityIndicator color="#fff" size="small" />
           ) : (
-            <Text style={styles.saveTopBtnText}>{libraryMode ? 'Salva in libreria' : isEdit ? 'Salva modifiche' : 'Salva allenamento'}</Text>
+            <Text style={styles.saveTopBtnText}>{planOnly ? 'Salva nel piano' : libraryMode ? 'Salva in libreria' : isEdit ? 'Salva modifiche' : 'Salva allenamento'}</Text>
           )}
         </Pressable>
       </View>

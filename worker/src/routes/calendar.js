@@ -294,6 +294,26 @@ app.get('/assigned-plans', async (c) => {
   }));
 });
 
+// PUT /calendar/assigned-plans/:id { dataInizio, dataFine } — il coach cambia le date del piano.
+// Cambiano solo inizio e fine del piano (stato In arrivo / In corso / Concluso): gli allenamenti restano nei loro giorni.
+app.put('/assigned-plans/:id{[0-9]+}', roleCheck('personal_trainer'), async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const rows = await sql`SELECT * FROM plan_assignments WHERE assignment_id = ${id}`;
+  if (!rows[0] || !await assertCoachOwnsAthlete(sql, user.userId, rows[0].utenteid)) return c.json({ message: 'Piano non trovato' }, 404);
+  const { dataInizio, dataFine } = await c.req.json().catch(() => ({}));
+  const valid = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) && !Number.isNaN(new Date(`${value}T12:00:00Z`).getTime());
+  if (!valid(dataInizio) || !valid(dataFine)) return c.json({ message: 'Date non valide' }, 400);
+  if (dataFine < dataInizio) return c.json({ message: 'La fine deve essere dopo l\'inizio' }, 400);
+  const days = Math.round((new Date(`${dataFine}T12:00:00Z`) - new Date(`${dataInizio}T12:00:00Z`)) / 86400000) + 1;
+  const updated = await sql`
+    UPDATE plan_assignments SET data_inizio = ${dataInizio}, data_fine = ${dataFine}, settimane = ${Math.max(1, Math.ceil(days / 7))}
+    WHERE assignment_id = ${id} RETURNING *
+  `;
+  return c.json({ ...updated[0], data_inizio: dataInizio, data_fine: dataFine });
+});
+
 // DELETE /calendar/assigned-plans/:id — il coach toglie il piano: elimina gli allenamenti non ancora svolti, quelli fatti restano
 app.delete('/assigned-plans/:id{[0-9]+}', roleCheck('personal_trainer'), async (c) => {
   const user = c.get('user');

@@ -1,5 +1,5 @@
 import { seal, open } from './secretBox.js';
-import { parseBlocks, flattenBlocks, blockTitle, exerciseText } from './functional.js';
+import { parseBlocks, flattenBlocks, blockTitle, exerciseText, blockSegments, groupTitle } from './functional.js';
 // Garmin Connect Developer Program: OAuth2 PKCE, chiamate alle API e conversione degli allenamenti LPT
 // nel formato della Training API V2 (endurance e forza).
 
@@ -439,6 +439,8 @@ function buildCircuitWorkout(workout, exercises) {
  *  AMRAP -> un unico passo a tempo con la sequenza nella descrizione (i giri li conta l'atleta)
  *  Intervalli -> per ogni esercizio un passo di lavoro a tempo + una pausa a tempo, ripetuti per i giri
  *  recupero dopo il blocco -> passo di recupero a tempo
+ *  gruppo ripetuto (es. 4 x (800 m + 3 giri di circuito)) -> blocco "ripeti" con dentro i blocchi del gruppo;
+ *    se dentro ci sono gia' dei "ripeti" (Garmin non li annida) il gruppo viene scritto per esteso N volte
  */
 function buildBlocksWorkout(workout, blocks) {
   let order = 0;
@@ -461,9 +463,10 @@ function buildBlocksWorkout(workout, blocks) {
     repeat.steps = makeSteps();
     return repeat;
   };
-  for (const block of blocks) {
-    if (order >= 90) break; // limite Garmin: 100 step per allenamento
-    const rows = flattenBlocks([block]);
+  // un blocco -> i suoi step (aggiunti a "sink")
+  const emitBlock = (block, sink) => {
+    const out = sink;
+    const rows = flattenBlocks([{ ...block, gruppo: null }]);
     const title = blockTitle(block);
     if (block.tipo === 'amrap') {
       out.push({
@@ -508,6 +511,41 @@ function buildBlocksWorkout(workout, blocks) {
     }
     if (block.recupero) {
       out.push({ ...emptyStep, type: 'WorkoutStep', stepOrder: (order += 1), intensity: 'REST', description: 'Recupero', durationType: 'TIME', durationValue: block.recupero, targetType: 'OPEN' });
+    }
+  };
+  const groupRest = (seconds, label) => ({ ...emptyStep, type: 'WorkoutStep', stepOrder: (order += 1), intensity: 'REST', description: label, durationType: 'TIME', durationValue: seconds, targetType: 'OPEN' });
+  const countSteps = (list) => list.reduce((sum, step) => sum + 1 + (step.steps ? countSteps(step.steps) : 0), 0);
+
+  for (const segment of blockSegments(blocks)) {
+    if (order >= 90) break; // limite Garmin: 100 step per allenamento
+    if (!segment.gruppo || segment.gruppo.giri <= 1) {
+      for (const { block } of segment.blocchi) emitBlock(block, out);
+      continue;
+    }
+    const rounds = segment.gruppo.giri;
+    const rest = segment.gruppo.recupero || 0;
+    // prova: una ripetizione del gruppo; se non contiene "ripeti" diventa un unico blocco "ripeti" del gruppo
+    const saved = order;
+    const probe = [];
+    order += 1; // posto per lo step "ripeti" del gruppo
+    for (const { block } of segment.blocchi) emitBlock(block, probe);
+    if (!probe.some((step) => step.type === 'WorkoutRepeatStep')) {
+      const steps = [...probe];
+      if (rest) steps.push(groupRest(rest, 'Recupero tra le ripetizioni'));
+      steps[0] = { ...steps[0], description: cleanText(`${groupTitle(segment.gruppo)} · ${steps[0].description || ''}`, 512) };
+      out.push({ ...emptyStep, type: 'WorkoutRepeatStep', stepOrder: saved + 1, repeatType: 'REPEAT_UNTIL_STEPS_CMPLT', repeatValue: rounds,
+        intensity: 'ACTIVE', skipLastRestStep: !!rest, steps });
+      continue;
+    }
+    // per esteso: la prima ripetizione e' quella gia' costruita, poi le altre (finche' c'e' posto)
+    order = saved;
+    for (let round = 1; round <= rounds; round += 1) {
+      if (round > 1 && order + countSteps(probe) > 95) break;
+      const once = [];
+      for (const { block } of segment.blocchi) emitBlock(block, once);
+      if (once[0]) once[0] = { ...once[0], description: cleanText(`Ripetizione ${round}/${rounds} · ${once[0].description || ''}`, 512) };
+      out.push(...once);
+      if (rest && round < rounds) out.push(groupRest(rest, 'Recupero tra le ripetizioni'));
     }
   }
   return out.length ? wrapWorkout(workout, 'STRENGTH_TRAINING', out) : null;

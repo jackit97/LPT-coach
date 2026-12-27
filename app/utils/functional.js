@@ -6,6 +6,8 @@
 //   fortime:  N giri il prima possibile, con un tempo limite (cap) facoltativo
 //   intervalli ("HIIT" nell'app): ogni esercizio per X secondi di lavoro e Y di pausa, N giri
 // Gli esercizi vengono anche "appiattiti" nella tabella esercizi (statistiche, compatibilita'), con serie = giri del blocco.
+// Gruppi ripetuti: blocchi consecutivi con lo stesso gruppo { id, giri, recupero } si ripetono insieme,
+// es. 4 x (800 m di corsa + 3 giri di circuito), con un recupero facoltativo tra una ripetizione e l'altra.
 
 import { functionalExerciseSeconds } from './duration.js';
 
@@ -43,6 +45,9 @@ export function normalizeBlocks(input) {
       // intervalli: secondi di lavoro per esercizio e di pausa tra un esercizio e l'altro
       lavoro: tipo === 'intervalli' ? int(block?.lavoro, 5, 600, 30) : null,
       pausa: tipo === 'intervalli' ? int(block?.pausa, 0, 600, 10) : null,
+      gruppo: block?.gruppo && typeof block.gruppo === 'object' && str(block.gruppo.id, 20)
+        ? { id: str(block.gruppo.id, 20), giri: int(block.gruppo.giri, 1, 50, 2), recupero: int(block.gruppo.recupero, 0, 1800, 0) }
+        : null,
       esercizi: (Array.isArray(block?.esercizi) ? block.esercizi : [])
         .filter((exercise) => str(exercise?.nome, 100))
         .slice(0, 30)
@@ -53,7 +58,36 @@ export function normalizeBlocks(input) {
           note: str(exercise.note, 500),
         })),
     };
-  }).filter((block) => block.esercizi.length);
+  }).filter((block) => block.esercizi.length).map((block, index, list) => {
+    // i blocchi dello stesso gruppo hanno tutti ripetizioni e recupero del primo blocco del gruppo
+    if (!block.gruppo) return block;
+    const first = list.slice(0, index + 1).reverse().find((other, back) => {
+      const position = index - back;
+      return other.gruppo?.id === block.gruppo.id && (position === 0 || list[position - 1].gruppo?.id !== block.gruppo.id);
+    });
+    return first && first !== block ? { ...block, gruppo: { ...first.gruppo } } : block;
+  });
+}
+
+// Blocchi divisi in parti: blocchi singoli ({ gruppo: null, blocchi: [uno] }) e gruppi ripetuti (blocchi consecutivi
+// con lo stesso id). Ogni elemento di blocchi e' { block, index } con l'indice nell'elenco completo.
+export function blockSegments(blocks) {
+  const segments = [];
+  (blocks || []).forEach((block, index) => {
+    const last = segments[segments.length - 1];
+    if (block.gruppo && last?.gruppo && last.gruppo.id === block.gruppo.id) last.blocchi.push({ block, index });
+    else segments.push({ gruppo: block.gruppo ? { ...block.gruppo } : null, blocchi: [{ block, index }] });
+  });
+  return segments;
+}
+
+// ripetizioni del gruppo di un blocco (1 se il blocco non e' in un gruppo)
+export const groupRounds = (block) => (block?.gruppo ? Math.max(1, Number(block.gruppo.giri) || 1) : 1);
+
+// titolo del gruppo, es. "Ripeti 4 volte · recupero 2'"
+export function groupTitle(gruppo) {
+  const giri = Math.max(1, Number(gruppo?.giri) || 1);
+  return `Ripeti ${giri} ${giri === 1 ? 'volta' : 'volte'}${gruppo?.recupero ? ` · recupero ${fmtSecondsText(gruppo.recupero)} tra le ripetizioni` : ''}`;
 }
 
 export function parseBlocks(json) {
@@ -70,7 +104,7 @@ export function parseBlocks(json) {
 export function flattenBlocks(blocks) {
   return blocks.flatMap((block) => block.esercizi.map((exercise) => ({
     nome: exercise.nome,
-    serie: block.giri || 1,
+    serie: (block.giri || 1) * groupRounds(block),
     ripetizioni: exercise.unit === 'ripetizioni' ? exercise.amount || null : null,
     carico: SUFFIX[exercise.unit] && exercise.amount ? `${exercise.amount} ${SUFFIX[exercise.unit]}` : null,
     note: exercise.note || null,
@@ -101,6 +135,7 @@ export function legacyBlocks(rows) {
 
 export const blocksOf = (json, rows) => parseBlocks(json) || legacyBlocks(rows);
 
+const fmtSecondsText = (seconds) => fmtSeconds(seconds);
 const fmtSeconds = (seconds) => (seconds % 60 === 0 ? `${seconds / 60}'` : seconds >= 60 ? `${Math.floor(seconds / 60)}'${String(seconds % 60).padStart(2, '0')}"` : `${seconds}"`);
 
 // titolo del blocco, es. "EMOM 12' · ogni 1'", "AMRAP 20'", "For Time · 3 giri · cap 25'"
@@ -129,17 +164,30 @@ export function intervalSeconds(block) {
   return n ? block.giri * n * ((block.lavoro || 30) + (block.pausa || 0)) : 0;
 }
 
-// durata stimata dei blocchi (EMOM/AMRAP/cap esatti, circuiti stimati dagli esercizi) + recuperi, in minuti
+// minuti di un blocco (EMOM/AMRAP/cap esatti, circuiti stimati dagli esercizi) + il suo recupero; null se non stimabile
+function blockMinutes(block) {
+  let minutes;
+  if (block.tipo === 'emom' || block.tipo === 'amrap') minutes = block.minuti || 0;
+  else if (block.tipo === 'fortime' && block.cap) minutes = block.cap;
+  else if (block.tipo === 'intervalli') minutes = intervalSeconds(block) / 60;
+  // circuito / For Time senza limite: stima da ripetizioni, metri, calorie e minuti degli esercizi
+  else if (block.esercizi.length) minutes = ((block.giri || 1) * block.esercizi.reduce((sum, exercise) => sum + functionalExerciseSeconds(exercise), 0)) / 60;
+  else return null;
+  return minutes + (block.recupero || 0) / 60;
+}
+
+// durata stimata dei blocchi in minuti; un gruppo conta le sue ripetizioni e i recuperi tra una e l'altra
 export function blocksMinutes(blocks) {
   let total = 0;
-  for (const block of blocks) {
-    if (block.tipo === 'emom' || block.tipo === 'amrap') total += block.minuti || 0;
-    else if (block.tipo === 'fortime' && block.cap) total += block.cap;
-    else if (block.tipo === 'intervalli') total += intervalSeconds(block) / 60;
-    // circuito / For Time senza limite: stima da ripetizioni, metri, calorie e minuti degli esercizi
-    else if (block.esercizi.length) total += ((block.giri || 1) * block.esercizi.reduce((sum, exercise) => sum + functionalExerciseSeconds(exercise), 0)) / 60;
-    else return null;
-    total += (block.recupero || 0) / 60;
+  for (const segment of blockSegments(blocks)) {
+    let once = 0;
+    for (const { block } of segment.blocchi) {
+      const minutes = blockMinutes(block);
+      if (minutes === null) return null;
+      once += minutes;
+    }
+    const rounds = segment.gruppo ? Math.max(1, segment.gruppo.giri || 1) : 1;
+    total += once * rounds + (segment.gruppo ? ((rounds - 1) * (segment.gruppo.recupero || 0)) / 60 : 0);
   }
   return total ? Math.round(total) : null;
 }

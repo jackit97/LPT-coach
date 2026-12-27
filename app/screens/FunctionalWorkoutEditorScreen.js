@@ -7,7 +7,7 @@ import ValuePicker from '../components/ValuePicker';
 import RpeSelector from '../components/RpeSelector';
 import { trimpFromRpe } from '../utils/endurance';
 import { useAthlete } from '../context/AthleteContext';
-import { BLOCK_TYPES, UNITS, emptyBlock, blocksOf, flattenBlocks, blockTitle, blocksMinutes } from '../utils/functional';
+import { BLOCK_TYPES, UNITS, emptyBlock, blocksOf, flattenBlocks, blockTitle, blocksMinutes, blockSegments, groupTitle } from '../utils/functional';
 import { colors, spacing, radius, typography } from '../theme';
 import ExerciseSuggestions from '../components/ExerciseSuggestions';
 
@@ -24,12 +24,31 @@ const newKey = () => `f${Date.now()}-${keySeq += 1}`;
 const emptyExercise = () => ({ _key: newKey(), nome: '', amount: '', unit: 'ripetizioni', note: '' });
 const withKeys = (block) => ({ ...block, _key: newKey(), esercizi: (block.esercizi?.length ? block.esercizi : [{}]).map((exercise) => ({ ...emptyExercise(), ...exercise, _key: newKey() })) });
 const newBlock = (tipo) => withKeys({ ...emptyBlock(tipo), esercizi: [] });
+const GROUP_REST = [0, 30, 60, 90, 120, 180, 300];
+let groupSeq = 0;
+const newGroupId = () => `g${Date.now().toString(36)}${groupSeq += 1}`;
+// gruppi sempre consecutivi: un blocco finito in mezzo a un gruppo ne entra a far parte,
+// un blocco rimasto da solo con il suo gruppo esce dal gruppo
+const tidyGroups = (list) => {
+  const joined = list.map((block, index) => {
+    const before = list[index - 1]?.gruppo;
+    const after = list[index + 1]?.gruppo;
+    if (!block.gruppo && before && after && before.id === after.id) return { ...block, gruppo: { ...before } };
+    return block;
+  });
+  return joined.map((block, index) => {
+    if (!block.gruppo) return block;
+    const near = [joined[index - 1], joined[index + 1]].some((other) => other?.gruppo?.id === block.gruppo.id);
+    return near ? block : { ...block, gruppo: null };
+  });
+};
 
 // Allenamento funzionale a blocchi: circuiti, EMOM, AMRAP e For Time come nei WOD Hyrox
 export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
   const { targetUserId } = useAthlete();
   const workoutId = route.params?.workoutId || null;
   const libraryTemplateId = route.params?.libraryTemplateId || null;
+  const planOnly = !!route.params?.planOnly; // versione usata solo in un piano: non compare nella libreria
   const libraryMode = !!route.params?.libraryMode || !!libraryTemplateId;
   const [date, setDate] = useState(route.params?.date || new Date().toISOString().slice(0, 10));
   const [title, setTitle] = useState('');
@@ -83,9 +102,20 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
     if (to < 0 || to >= current.length) return current;
     const next = [...current];
     [next[bi], next[to]] = [next[to], next[bi]];
-    return next;
+    return tidyGroups(next);
   });
-  const removeBlock = (bi) => setBlocks((current) => (current.length > 1 ? current.filter((_, index) => index !== bi) : current));
+  const removeBlock = (bi) => setBlocks((current) => (current.length > 1 ? tidyGroups(current.filter((_, index) => index !== bi)) : current));
+  // gruppi ripetuti: il blocco bi e il successivo si ripetono insieme (se uno dei due e' gia' in un gruppo, il gruppo si allarga)
+  const linkNext = (bi) => setBlocks((current) => {
+    if (bi >= current.length - 1) return current;
+    const mine = current[bi].gruppo;
+    const theirs = current[bi + 1].gruppo;
+    const gruppo = mine || theirs || { id: newGroupId(), giri: 2, recupero: 0 };
+    const absorb = new Set([mine?.id, theirs?.id].filter(Boolean));
+    return current.map((block, index) => (index === bi || index === bi + 1 || absorb.has(block.gruppo?.id) ? { ...block, gruppo: { ...gruppo } } : block));
+  });
+  const updateGroup = (id, patch) => setBlocks((current) => current.map((block) => (block.gruppo?.id === id ? { ...block, gruppo: { ...block.gruppo, ...patch } } : block)));
+  const ungroup = (id) => setBlocks((current) => current.map((block) => (block.gruppo?.id === id ? { ...block, gruppo: null } : block)));
   const duplicateBlock = (bi) => setBlocks((current) => [...current.slice(0, bi + 1), withKeys(JSON.parse(JSON.stringify(current[bi]))), ...current.slice(bi + 1)]);
   const updateExercise = (bi, ei, patch) => setBlocks((current) => current.map((block, index) => (index !== bi ? block : {
     ...block, esercizi: block.esercizi.map((exercise, exerciseIndex) => (exerciseIndex === ei ? { ...exercise, ...patch } : exercise)),
@@ -280,6 +310,44 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
             </Pressable>
           ))}
         </View>
+        {bi < blocks.length - 1 && !(block.gruppo && blocks[bi + 1].gruppo?.id === block.gruppo.id) && (
+          <Pressable style={styles.linkBtn} onPress={() => linkNext(bi)} accessibilityLabel="Ripeti insieme al blocco successivo">
+            <Ionicons name="repeat" size={16} color={colors.primary} />
+            <Text style={styles.linkText}>{block.gruppo ? `Aggiungi il blocco ${String.fromCharCode(66 + bi)} al gruppo` : `Ripeti insieme al blocco ${String.fromCharCode(66 + bi)}`}</Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  };
+
+  // gruppo ripetuto: riquadro con le ripetizioni e il recupero tra una ripetizione e l'altra
+  const renderSegment = (segment) => {
+    if (!segment.gruppo) return renderBlock(segment.blocchi[0].block, segment.blocchi[0].index);
+    const { id, giri, recupero } = segment.gruppo;
+    const letters = segment.blocchi.map(({ index }) => String.fromCharCode(65 + index)).join(' + ');
+    return (
+      <View key={`group-${id}-${segment.blocchi[0].index}`} style={styles.group}>
+        <View style={styles.groupHead}>
+          <Ionicons name="repeat" size={20} color={colors.primary} />
+          <Text style={styles.groupTitle}>Gruppo ripetuto · {giri} × ({letters})</Text>
+          <Pressable onPress={() => ungroup(id)} hitSlop={6} accessibilityLabel="Sciogli il gruppo"><Text style={styles.groupUnlink}>Sciogli</Text></Pressable>
+        </View>
+        <View style={styles.paramsRow}>
+          <View style={styles.param}>
+            <Text style={styles.label}>Ripetizioni del gruppo</Text>
+            <ValuePicker value={String(giri || 2)} field="repeats" label="Ripetizioni del gruppo" onChange={(value) => updateGroup(id, { giri: Math.max(1, Number(value) || 1) })} />
+          </View>
+        </View>
+        <Text style={styles.label}>Recupero tra le ripetizioni</Text>
+        <View style={styles.chipsRow}>
+          {GROUP_REST.map((seconds) => (
+            <Pressable key={seconds} style={[styles.smallChip, (recupero || 0) === seconds && styles.smallChipActive]} onPress={() => updateGroup(id, { recupero: seconds })}>
+              <Text style={[styles.smallChipText, (recupero || 0) === seconds && styles.smallChipTextActive]}>{fmtSec(seconds)}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.typeHint}>{groupTitle(segment.gruppo)}: i blocchi {letters} si fanno in fila e poi si ricomincia.</Text>
+        {segment.blocchi.map(({ block, index }) => renderBlock(block, index))}
       </View>
     );
   };
@@ -287,7 +355,7 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={typography.h1}>{workoutId ? 'Modifica funzionale' : libraryTemplateId ? 'Modifica allenamento funzionale' : libraryMode ? 'Nuovo funzionale in libreria' : 'Nuovo allenamento funzionale'}</Text>
-      {libraryMode ? <Text style={[styles.loadHint, { color: colors.primary, fontWeight: '600' }]}>Allenamento standard: lo salvi in libreria e poi lo assegni a uno o più atleti.</Text>
+      {libraryMode ? <Text style={[styles.loadHint, { color: colors.primary, fontWeight: '600' }]}>{planOnly ? 'Versione solo del piano: le modifiche valgono qui e non finiscono nella libreria.' : 'Allenamento standard: lo salvi in libreria e poi lo assegni a uno o più atleti.'}</Text>
         : <><Text style={styles.label}>Data</Text><DateField value={date} onChange={setDate} /></>}
       <Text style={styles.label}>Titolo</Text><TextInput value={title} onChangeText={setTitle} style={styles.input} accessibilityLabel="Titolo" />
       <Text style={styles.label}>Durata totale</Text>
@@ -299,7 +367,7 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
       <Text style={styles.label}>Descrizione</Text><TextInput value={description} onChangeText={setDescription} style={[styles.input, styles.area]} multiline accessibilityLabel="Descrizione" />
 
       <View style={styles.sectionHeader}><Text style={typography.h3}>Blocchi</Text><Text style={typography.caption}>{blocks.length} blocc{blocks.length === 1 ? 'o' : 'hi'}</Text></View>
-      {blocks.map(renderBlock)}
+      {blockSegments(blocks).map(renderSegment)}
       <View style={styles.addBlockRow}>
         {BLOCK_TYPES.map((item) => (
           <Pressable key={item.key} style={styles.addBlockBtn} onPress={() => setBlocks((current) => [...current, newBlock(item.key)])}>
@@ -323,7 +391,7 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
       <View style={styles.actions}>
         <Pressable style={styles.cancel} onPress={() => navigation.goBack()} disabled={saving}><Text>Annulla</Text></Pressable>
         <Pressable style={styles.save} onPress={save} disabled={saving}>
-          {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{libraryMode ? 'Salva in libreria' : workoutId ? 'Salva modifiche' : 'Salva allenamento'}</Text>}
+          {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{planOnly ? 'Salva nel piano' : libraryMode ? 'Salva in libreria' : workoutId ? 'Salva modifiche' : 'Salva allenamento'}</Text>}
         </Pressable>
       </View>
     </ScrollView>
@@ -331,6 +399,12 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  group: { borderWidth: 2, borderColor: colors.primary, borderRadius: radius.lg, padding: spacing.sm, marginTop: spacing.md, backgroundColor: `${colors.primary}08` },
+  groupHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  groupTitle: { flex: 1, fontSize: 15, fontWeight: '800', color: colors.primary },
+  groupUnlink: { color: colors.danger, fontWeight: '700', fontSize: 13 },
+  linkBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: spacing.md, paddingVertical: 6, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.primary, borderStyle: 'dashed' },
+  linkText: { color: colors.primary, fontWeight: '700', fontSize: 13 },
   autoDuration: { fontSize: 16, fontWeight: '800', color: colors.primary, marginBottom: spacing.xs },
   screen: { flex: 1, backgroundColor: colors.bg },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },

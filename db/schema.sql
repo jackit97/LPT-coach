@@ -962,3 +962,6 @@ CREATE TABLE IF NOT EXISTS lptapp.push_subscriptions (
   last_used_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_utente ON lptapp.push_subscriptions(utenteid);
+
+-- 20261227_allenamenti_solo_piano.sql
+ALTER TABLE lptapp.workouttemplates ADD COLUMN IF NOT EXISTS solo_piano BOOLEAN NOT NULL DEFAULT false;

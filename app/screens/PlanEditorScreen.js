@@ -50,8 +50,20 @@ export default function PlanEditorScreen({ route, navigation }) {
 
   // tornando dall'editor dell'allenamento: nomi e tipi aggiornati
   const focusedOnce = useRef(false);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   useFocusEffect(useCallback(() => {
-    if (focusedOnce.current) api.get('/workouts/templates/mine').then(({ data }) => setTemplates(data || [])).catch(() => {});
+    if (focusedOnce.current) {
+      api.get('/workouts/templates/mine').then(({ data }) => setTemplates(data || [])).catch(() => {});
+      // le versioni "solo piano" non sono in libreria: nome e tipo si rileggono una per una
+      const soloIds = [...new Set(itemsRef.current.filter((item) => item.solo_piano).map((item) => item.templateid))];
+      soloIds.forEach((id) => {
+        api.get(`/workouts/templates/${id}`).then(({ data }) => {
+          if (!data) return;
+          setItems((current) => current.map((row) => (row.templateid === id ? { ...row, nometemplate: data.nometemplate, tipo: data.tipo } : row)));
+        }).catch(() => {});
+      });
+    }
     focusedOnce.current = true;
   }, []));
   const [itemMenu, setItemMenu] = useState(null); // elemento del piano toccato
@@ -60,24 +72,38 @@ export default function PlanEditorScreen({ route, navigation }) {
   const editTemplate = (item) => {
     const template = byTemplate.get(item.templateid) || item;
     setItemMenu(null);
-    navigation.navigate(editorFor(template), { libraryTemplateId: item.templateid });
+    navigation.navigate(editorFor(template), { libraryTemplateId: item.templateid, planOnly: !!item.solo_piano });
   };
-  // copia dell'allenamento usata solo in questo giorno del piano, poi apre l'editor sulla copia
+  // versione dell'allenamento usata solo in questo giorno del piano (non compare nella libreria), poi apre l'editor
   const editCopy = async (item) => {
     setBusy(true);
     try {
-      const template = byTemplate.get(item.templateid) || item;
-      const { data: copy } = await api.post(`/workouts/templates/${item.templateid}/duplicate`, { nomeTemplate: `${template.nometemplate} · S${item.settimana}` });
-      setTemplates((current) => [copy, ...current]);
-      setItems((current) => current.map((row) => (row.key === item.key ? { ...row, templateid: copy.templateid, nometemplate: copy.nometemplate } : row)));
+      const { data: copy } = await api.post(`/workouts/templates/${item.templateid}/duplicate`, { soloPiano: true });
+      setItems((current) => current.map((row) => (row.key === item.key ? { ...row, templateid: copy.templateid, nometemplate: copy.nometemplate, tipo: copy.tipo, solo_piano: true } : row)));
       setItemMenu(null);
-      navigation.navigate(editorFor(copy), { libraryTemplateId: copy.templateid });
+      navigation.navigate(editorFor(copy), { libraryTemplateId: copy.templateid, planOnly: true });
     } catch (e) {
       Alert.alert('Errore', e?.response?.data?.message || 'Impossibile creare la copia');
     } finally {
       setBusy(false);
     }
   };
+
+  // una versione "solo piano" diventa un allenamento della libreria
+  const toLibrary = async (item) => {
+    setBusy(true);
+    try {
+      await api.post(`/workouts/templates/${item.templateid}/to-library`);
+      setItems((current) => current.map((row) => (row.templateid === item.templateid ? { ...row, solo_piano: false } : row)));
+      api.get('/workouts/templates/mine').then(({ data }) => setTemplates(data || [])).catch(() => {});
+      setItemMenu(null);
+    } catch (e) {
+      Alert.alert('Errore', e?.response?.data?.message || 'Impossibile aggiungere alla libreria');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const usesOf = (item) => items.filter((row) => row.templateid === item.templateid).length;
 
   const byTemplate = useMemo(() => new Map(templates.map((t) => [t.templateid, t])), [templates]);
   const pickable = useMemo(() => {
@@ -135,7 +161,7 @@ export default function PlanEditorScreen({ route, navigation }) {
         <Text style={styles.label}>Nome</Text>
         <TextInput value={nome} onChangeText={setNome} style={styles.input} placeholder="Nome del piano" />
         <Text style={styles.label}>Descrizione</Text>
-        <TextInput value={descrizione} onChangeText={setDescrizione} style={[styles.input, { minHeight: 60 }]} multiline placeholder="Obiettivo, a chi è adatto…" />
+        <TextInput value={descrizione} onChangeText={setDescrizione} style={[styles.input, { minHeight: 60 }]} multiline accessibilityLabel="Descrizione del piano" />
         <View style={styles.weeksRow}>
           <Text style={[styles.label, { marginTop: 0, flex: 1 }]}>Settimane</Text>
           <Pressable style={styles.stepBtn} onPress={() => changeWeeks(weeks - 1)}><Ionicons name="remove" size={18} color={colors.primary} /></Pressable>
@@ -166,7 +192,7 @@ export default function PlanEditorScreen({ route, navigation }) {
                       {dayItems.map((item) => {
                         const template = byTemplate.get(item.templateid) || item;
                         return (
-                          <View key={item.key} style={[styles.itemChip, { borderColor: colorOf(template), backgroundColor: `${colorOf(template)}14` }]}>
+                          <View key={item.key} style={[styles.itemChip, { borderColor: colorOf(template), backgroundColor: `${colorOf(template)}14` }, item.solo_piano && styles.itemChipSolo]}>
                             <Pressable onPress={() => setItemMenu(item)} style={{ flexShrink: 1 }} accessibilityLabel={`Apri ${template.nometemplate}`}>
                               <Text style={[styles.itemText, { color: colorOf(template) }]} numberOfLines={1}>{template.nometemplate} ✎</Text>
                             </Pressable>
@@ -199,20 +225,51 @@ export default function PlanEditorScreen({ route, navigation }) {
               <>
                 <Text style={typography.h3} numberOfLines={2}>{(byTemplate.get(itemMenu.templateid) || itemMenu).nometemplate}</Text>
                 <Text style={[typography.caption, { marginBottom: spacing.sm }]}>Settimana {itemMenu.settimana} · {DAY_NAMES[itemMenu.giorno - 1]}</Text>
-                <Pressable style={styles.menuRow} onPress={() => editTemplate(itemMenu)}>
-                  <Ionicons name="create-outline" size={20} color={colors.primary} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.menuTitle}>Modifica allenamento</Text>
-                    <Text style={styles.menuHint}>Cambia l'allenamento in libreria: vale per tutti i piani che lo usano</Text>
-                  </View>
-                </Pressable>
-                <Pressable style={styles.menuRow} onPress={() => editCopy(itemMenu)} disabled={busy}>
-                  {busy ? <ActivityIndicator color={colors.primary} /> : <Ionicons name="copy-outline" size={20} color={colors.primary} />}
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.menuTitle}>Modifica solo in questo giorno</Text>
-                    <Text style={styles.menuHint}>Crea una copia (es. carichi più alti in settimana {itemMenu.settimana}) e la modifica</Text>
-                  </View>
-                </Pressable>
+                {itemMenu.solo_piano ? (
+                  <>
+                    <Text style={styles.soloNote}>Versione solo di questo piano: non compare nella libreria.</Text>
+                    <Pressable style={styles.menuRow} onPress={() => editTemplate(itemMenu)}>
+                      <Ionicons name="create-outline" size={20} color={colors.primary} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.menuTitle}>Modifica</Text>
+                        <Text style={styles.menuHint}>{usesOf(itemMenu) > 1 ? `Vale per i ${usesOf(itemMenu)} giorni del piano che usano questa versione` : 'Vale solo per questo giorno del piano'}</Text>
+                      </View>
+                    </Pressable>
+                    {usesOf(itemMenu) > 1 && (
+                      <Pressable style={styles.menuRow} onPress={() => editCopy(itemMenu)} disabled={busy}>
+                        {busy ? <ActivityIndicator color={colors.primary} /> : <Ionicons name="copy-outline" size={20} color={colors.primary} />}
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.menuTitle}>Modifica solo in questo giorno</Text>
+                          <Text style={styles.menuHint}>Una versione a parte per settimana {itemMenu.settimana}, gli altri giorni restano così</Text>
+                        </View>
+                      </Pressable>
+                    )}
+                    <Pressable style={styles.menuRow} onPress={() => toLibrary(itemMenu)} disabled={busy}>
+                      <Ionicons name="library-outline" size={20} color={colors.primary} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.menuTitle}>Aggiungi alla libreria</Text>
+                        <Text style={styles.menuHint}>Per usarla anche in altri piani o assegnarla da sola</Text>
+                      </View>
+                    </Pressable>
+                  </>
+                ) : (
+                  <>
+                    <Pressable style={styles.menuRow} onPress={() => editCopy(itemMenu)} disabled={busy}>
+                      {busy ? <ActivityIndicator color={colors.primary} /> : <Ionicons name="create-outline" size={20} color={colors.primary} />}
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.menuTitle}>Modifica solo in questo piano</Text>
+                        <Text style={styles.menuHint}>Es. carichi più alti in settimana {itemMenu.settimana}: la modifica vale per questo giorno e non finisce in libreria</Text>
+                      </View>
+                    </Pressable>
+                    <Pressable style={styles.menuRow} onPress={() => editTemplate(itemMenu)}>
+                      <Ionicons name="library-outline" size={20} color={colors.primary} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.menuTitle}>Modifica in libreria</Text>
+                        <Text style={styles.menuHint}>Cambia l'allenamento originale: vale per tutti i piani che lo usano</Text>
+                      </View>
+                    </Pressable>
+                  </>
+                )}
                 <Pressable style={styles.menuRow} onPress={() => { removeItem(itemMenu.key); setItemMenu(null); }}>
                   <Ionicons name="trash-outline" size={20} color={colors.danger} />
                   <View style={{ flex: 1 }}><Text style={[styles.menuTitle, { color: colors.danger }]}>Togli da questo giorno</Text></View>
@@ -268,6 +325,8 @@ const styles = StyleSheet.create({
   dayItems: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   itemChip: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 3, maxWidth: '100%' },
   itemText: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
+  itemChipSolo: { borderStyle: 'dashed' },
+  soloNote: { fontSize: 12, color: colors.textMuted, marginBottom: spacing.xs },
   addChip: { width: 28, height: 24, borderRadius: radius.pill, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
   footer: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', gap: spacing.sm, padding: spacing.md, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border },
   cancel: { flex: 1, alignItems: 'center', padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },

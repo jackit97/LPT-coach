@@ -275,8 +275,9 @@ app.post('/templates/from-sheet/:schedaid', async (c) => {
 app.get('/templates/mine', async (c) => {
   const user = c.get('user');
   const sql = db(c.env);
+  // le copie fatte dentro un piano (solo_piano) non sono allenamenti della libreria
   const templates = await sql`
-    SELECT * FROM workouttemplates WHERE ptuserid = ${user.userId} ORDER BY createdat DESC
+    SELECT * FROM workouttemplates WHERE ptuserid = ${user.userId} AND NOT solo_piano ORDER BY createdat DESC
   `;
   if (!templates.length) return c.json([]);
   const exercises = await sql`
@@ -364,11 +365,12 @@ app.post('/templates/:id{[0-9]+}/duplicate', async (c) => {
   const sql = db(c.env);
   const source = await getTemplate(sql, Number(c.req.param('id')), user.userId);
   if (!source) return c.json({ message: 'Allenamento non trovato' }, 404);
-  const { nomeTemplate } = await c.req.json().catch(() => ({}));
+  const { nomeTemplate, soloPiano } = await c.req.json().catch(() => ({}));
+  // soloPiano: copia usata solo dentro un piano, non compare nella libreria
   const rows = await sql`
-    INSERT INTO workouttemplates (ptuserid, nometemplate, notegenerali, tipo, durata_minuti, durata_secondi, endurance_json, rpe_pianificato, funzionale_json)
-    VALUES (${user.userId}, ${String(nomeTemplate || `${source.nometemplate} (copia)`).trim().slice(0, 150)}, ${source.notegenerali}, ${source.tipo},
-            ${source.durata_minuti}, ${source.durata_secondi}, ${source.endurance_json}, ${source.rpe_pianificato}, ${source.funzionale_json || null})
+    INSERT INTO workouttemplates (ptuserid, nometemplate, notegenerali, tipo, durata_minuti, durata_secondi, endurance_json, rpe_pianificato, funzionale_json, solo_piano)
+    VALUES (${user.userId}, ${String(nomeTemplate || (soloPiano ? source.nometemplate : `${source.nometemplate} (copia)`)).trim().slice(0, 150)}, ${source.notegenerali}, ${source.tipo},
+            ${source.durata_minuti}, ${source.durata_secondi}, ${source.endurance_json}, ${source.rpe_pianificato}, ${source.funzionale_json || null}, ${soloPiano === true})
     RETURNING templateid
   `;
   try {
@@ -383,6 +385,41 @@ app.post('/templates/:id{[0-9]+}/duplicate', async (c) => {
   return c.json(await getTemplate(sql, rows[0].templateid, user.userId), 201);
 });
 
+// POST /workouts/templates/:id/to-library — una copia fatta dentro un piano diventa un allenamento della libreria
+app.post('/templates/:id{[0-9]+}/to-library', async (c) => {
+  const user = c.get('user');
+  const rows = await db(c.env)`
+    UPDATE workouttemplates SET solo_piano = false, updatedat = NOW() WHERE templateid = ${Number(c.req.param('id'))} AND ptuserid = ${user.userId}
+    RETURNING templateid
+  `;
+  if (!rows[0]) return c.json({ message: 'Allenamento non trovato' }, 404);
+  return c.json({ ok: true });
+});
+
+// Duplica piu' allenamenti "solo piano" con i loro esercizi in 3 query; ritorna Map(vecchio id -> nuovo id)
+async function duplicatePlanCopies(sql, coachId, ids) {
+  const unique = [...new Set(ids.map(Number).filter(Boolean))];
+  if (!unique.length) return new Map();
+  const reserved = (await sql`
+    SELECT array_agg(nextval(pg_get_serial_sequence(${sql.table('workouttemplates')}::text, 'templateid'))) AS ids
+    FROM generate_series(1, ${unique.length}::int)
+  `)[0].ids.map(Number);
+  const map = unique.map((oldId, index) => ({ old: oldId, new: reserved[index] }));
+  await sql`
+    INSERT INTO workouttemplates (templateid, ptuserid, nometemplate, notegenerali, tipo, durata_minuti, durata_secondi, endurance_json, rpe_pianificato, funzionale_json, solo_piano)
+    SELECT m.new, t.ptuserid, t.nometemplate, t.notegenerali, t.tipo, t.durata_minuti, t.durata_secondi, t.endurance_json, t.rpe_pianificato, t.funzionale_json, true
+    FROM workouttemplates t JOIN jsonb_to_recordset(${JSON.stringify(map)}::jsonb) AS m(old int, new int) ON m.old = t.templateid
+    WHERE t.ptuserid = ${coachId}
+  `;
+  await sql`
+    INSERT INTO workouttemplateexercises (templateid, nomeesercizio, serie, ripetizioni, descrizione, videourl, recupero, carico, orderindex, superserie, riscaldamento)
+    SELECT m.new, e.nomeesercizio, e.serie, e.ripetizioni, e.descrizione, e.videourl, e.recupero, e.carico, e.orderindex, e.superserie, e.riscaldamento
+    FROM workouttemplateexercises e JOIN jsonb_to_recordset(${JSON.stringify(map)}::jsonb) AS m(old int, new int) ON m.old = e.templateid
+    ORDER BY e.templateid, e.orderindex, e.templateexerciseid
+  `;
+  return new Map(map.map((row) => [row.old, row.new]));
+}
+
 // POST /workouts/plans/:id/duplicate — copia di un piano della libreria (stessi allenamenti negli stessi giorni)
 app.post('/plans/:id{[0-9]+}/duplicate', async (c) => {
   const user = c.get('user');
@@ -394,7 +431,9 @@ app.post('/plans/:id{[0-9]+}/duplicate', async (c) => {
     VALUES (${user.userId}, ${`${plan.nome} (copia)`.slice(0, 150)}, ${plan.descrizione || null}, ${plan.settimane})
     RETURNING plan_id
   `;
-  await savePlanItems(sql, rows[0].plan_id, user.userId, plan.items.map((item) => ({ templateid: item.templateid, settimana: item.settimana, giorno: item.giorno })));
+  // le copie "solo piano" vengono duplicate: modificarle nel nuovo piano non deve cambiare quello di partenza
+  const copyOf = await duplicatePlanCopies(sql, user.userId, plan.items.filter((item) => item.solo_piano).map((item) => item.templateid));
+  await savePlanItems(sql, rows[0].plan_id, user.userId, plan.items.map((item) => ({ templateid: copyOf.get(item.templateid) || item.templateid, settimana: item.settimana, giorno: item.giorno })));
   return c.json(await getPlan(sql, rows[0].plan_id, user.userId), 201);
 });
 
@@ -558,7 +597,7 @@ async function getPlan(sql, planId, coachId) {
   if (!plans[0]) return null;
   const items = await sql`
     SELECT i.item_id, i.templateid, i.settimana, i.giorno, t.nometemplate, t.tipo, t.durata_minuti, t.durata_secondi,
-           (t.endurance_json::jsonb ->> 'sport') AS sport
+           (t.endurance_json::jsonb ->> 'sport') AS sport, t.solo_piano
     FROM library_plan_items i JOIN workouttemplates t ON t.templateid = i.templateid
     WHERE i.plan_id = ${planId}
     ORDER BY i.settimana ASC, i.giorno ASC, i.item_id ASC
@@ -572,9 +611,23 @@ function cleanItems(items, weeks) {
     .filter((item) => item.templateid && item.settimana >= 1 && item.settimana <= weeks && item.giorno >= 1 && item.giorno <= 7);
 }
 
+// Copie "solo piano" che nessun piano usa piu' (create da almeno un giorno: una copia appena fatta
+// nell'editor puo' non essere ancora salvata nel piano)
+async function cleanupPlanCopies(sql, coachId) {
+  try {
+    await sql`
+      DELETE FROM workouttemplates t
+      WHERE t.ptuserid = ${coachId} AND t.solo_piano AND t.createdat < NOW() - INTERVAL '1 day'
+        AND NOT EXISTS (SELECT 1 FROM library_plan_items i WHERE i.templateid = t.templateid)
+    `;
+  } catch (error) {
+    if (!/solo_piano/.test(String(error?.message))) throw error;
+  }
+}
+
 async function savePlanItems(sql, planId, coachId, items) {
   await sql`DELETE FROM library_plan_items WHERE plan_id = ${planId}`;
-  if (!items.length) return;
+  if (!items.length) { await cleanupPlanCopies(sql, coachId); return; }
   // una query sola: inserisce solo gli allenamenti che sono davvero del coach
   await sql`
     INSERT INTO library_plan_items (plan_id, templateid, settimana, giorno)
@@ -582,6 +635,7 @@ async function savePlanItems(sql, planId, coachId, items) {
     FROM jsonb_to_recordset(${JSON.stringify(items)}::jsonb) AS x(templateid int, settimana int, giorno int)
     JOIN workouttemplates t ON t.templateid = x.templateid AND t.ptuserid = ${coachId}::int
   `;
+  await cleanupPlanCopies(sql, coachId);
 }
 
 app.get('/plans/mine', async (c) => {
@@ -650,6 +704,7 @@ app.delete('/plans/:id{[0-9]+}', async (c) => {
   const sql = db(c.env);
   const deleted = await sql`DELETE FROM library_plans WHERE plan_id = ${Number(c.req.param('id'))} AND ptuserid = ${user.userId} RETURNING plan_id`;
   if (!deleted[0]) return c.json({ message: 'Piano non trovato' }, 404);
+  await cleanupPlanCopies(sql, user.userId);
   return c.json({ message: 'Eliminato' });
 });
 
@@ -710,6 +765,84 @@ app.post('/plans/:id{[0-9]+}/assign', async (c) => {
     await notifyBulk(sql, user.userId, athleteId, inserted.filter((w) => Number(w.utenteid) === athleteId), plan.nome);
   }
   return c.json({ created, startMonday: start.toISOString().slice(0, 10), message: `Piano assegnato: ${created} allenamenti` }, 201);
+});
+
+
+// POST /workouts/assigned-plans/:id/copy { utenteIds, startDate }
+// Copia un piano gia' assegnato a un atleta, com'e' ora (con le modifiche fatte ai suoi allenamenti), su altri atleti.
+// I giorni della settimana restano gli stessi: il piano slitta di settimane intere fino alla settimana della data scelta.
+app.post('/assigned-plans/:id{[0-9]+}/copy', async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const source = (await sql`SELECT * FROM plan_assignments WHERE assignment_id = ${id}`)[0];
+  if (!source || !await assertCoachOwnsAthlete(sql, user.userId, source.utenteid)) return c.json({ message: 'Piano non trovato' }, 404);
+  const { utenteIds = [], startDate } = await c.req.json().catch(() => ({}));
+  const athletes = [...new Set((Array.isArray(utenteIds) ? utenteIds : []).map(Number).filter(Boolean))];
+  if (!athletes.length || !ISO_DAY.test(String(startDate || ''))) return c.json({ message: 'Scegli almeno un atleta e la data di inizio' }, 400);
+  if (!await coachOwnsAll(sql, user.userId, athletes)) return c.json({ message: 'Uno degli atleti non è tra i tuoi' }, 403);
+
+  const workouts = await sql`SELECT * FROM calendar_workouts WHERE plan_assignment_id = ${id} ORDER BY data ASC, workout_id ASC`;
+  if (!workouts.length) return c.json({ message: 'Il piano non contiene allenamenti' }, 400);
+  if (athletes.length * workouts.length > MAX_BULK) return c.json({ message: `Troppi allenamenti in un colpo (massimo ${MAX_BULK})` }, 400);
+  const ids = workouts.map((w) => w.workout_id);
+  const exercises = await sql`
+    SELECT * FROM calendar_workout_exercises WHERE workout_id = ANY(${ids}) ORDER BY order_index ASC, exercise_id ASC
+  `;
+  const sessionIds = workouts.map((w) => w.endurance_session_id).filter(Boolean);
+  const sessions = sessionIds.length ? await sql`SELECT * FROM endurance_sessions WHERE session_id = ANY(${sessionIds})` : [];
+  const sessionOf = new Map(sessions.map((s) => [s.session_id, s]));
+
+  const iso = (value) => String(value instanceof Date ? value.toISOString() : value).slice(0, 10);
+  const day = (value) => new Date(`${iso(value)}T12:00:00Z`);
+  const monday = (date) => { const d = new Date(date); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d; };
+  const shiftDays = Math.round((monday(day(startDate)) - monday(day(source.data_inizio))) / 86400000);
+  const shift = (value) => { const d = day(value); d.setUTCDate(d.getUTCDate() + shiftDays); return d.toISOString().slice(0, 10); };
+
+  // solo la prescrizione del coach: niente dati eseguiti (stato, serie fatte, attivita')
+  const snapshots = workouts.map((w) => {
+    const session = w.endurance_session_id ? sessionOf.get(w.endurance_session_id) : null;
+    return {
+      data: shift(w.data),
+      snap: {
+        tipo: w.tipo, titolo: w.titolo, descrizione: w.descrizione, durataMinuti: w.durata_minuti, durataSecondi: w.durata_secondi,
+        rpe: w.rpe_pianificato, colore: w.colore, sport: w.sport, funzionale_json: w.funzionale_json || null,
+        esercizi: exercises.filter((e) => e.workout_id === w.workout_id).map((e) => ({
+          nome: e.nome, serie: e.serie, ripetizioni: e.ripetizioni, carico: e.carico, recupero: e.recupero, note: e.note,
+          video_url: e.video_url, superserie: e.superserie || null, riscaldamento: e.riscaldamento === true,
+        })),
+        endurance: session ? {
+          zone: session.zone, duration_minutes: session.duration_minutes, duration_seconds: session.duration_seconds, target: session.target,
+          description: session.description, rpe_target: session.rpe_target, steps_text: session.steps_text, steps_json: session.steps_json,
+          sport: session.sport, elevation_m: session.elevation_m, video_urls_json: session.video_urls_json,
+        } : null,
+      },
+    };
+  });
+  const items = athletes.flatMap((athleteId) => snapshots.map(({ data, snap }) => bulkItem(user.userId, athleteId, data, snap)));
+  const inserted = await insertWorkoutsBulk(sql, items);
+
+  const assignments = await sql`
+    INSERT INTO plan_assignments (plan_id, coach_id, utenteid, nome, descrizione, settimane, data_inizio, data_fine)
+    SELECT ${source.plan_id || null}::int, ${user.userId}::int, athlete, ${source.nome}::text, ${source.descrizione || null}::text,
+           ${source.settimane || null}::int, ${shift(source.data_inizio)}::date, ${shift(source.data_fine)}::date
+    FROM unnest(${athletes}::int[]) AS athlete
+    RETURNING assignment_id, utenteid
+  `;
+  const assignmentOf = new Map(assignments.map((row) => [Number(row.utenteid), row.assignment_id]));
+  const links = inserted.map((w) => ({ wid: w.workout_id, aid: assignmentOf.get(Number(w.utenteid)) })).filter((link) => link.aid);
+  if (links.length) {
+    await sql`
+      UPDATE calendar_workouts SET plan_assignment_id = m.aid
+      FROM jsonb_to_recordset(${JSON.stringify(links)}::jsonb) AS m(wid int, aid int)
+      WHERE calendar_workouts.workout_id = m.wid
+    `;
+  }
+  for (const athleteId of athletes) {
+    await notifyBulk(sql, user.userId, athleteId, inserted.filter((w) => Number(w.utenteid) === athleteId), source.nome);
+  }
+  const first = shift(source.data_inizio);
+  return c.json({ created: inserted.length, startDate: first, message: `Piano copiato: ${inserted.length} allenamenti dal ${first.split('-').reverse().join('/')}` }, 201);
 });
 
 export default app;

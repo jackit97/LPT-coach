@@ -44,6 +44,7 @@ export default function WorkoutEditorScreen({ route, navigation }) {
   const [saving, setSaving] = useState(false);
   // Modalita' libreria: allenamento standard senza atleta ne' data (creazione o modifica di un template)
   const libraryTemplateId = route.params?.libraryTemplateId || null;
+  const planOnly = !!route.params?.planOnly; // versione usata solo in un piano: non compare nella libreria
   const libraryMode = !!route.params?.libraryMode || !!libraryTemplateId;
   const [loadingWorkout, setLoadingWorkout] = useState(isEdit || !!libraryTemplateId);
 
@@ -195,7 +196,7 @@ export default function WorkoutEditorScreen({ route, navigation }) {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg }}>
       <Text style={typography.h1}>{libraryMode ? (libraryTemplateId ? 'Modifica allenamento' : 'Nuovo allenamento in libreria') : isEdit ? 'Modifica workout' : 'Nuovo workout'}</Text>
-      {libraryMode && <Text style={styles.libraryHint}>Allenamento standard: lo salvi in libreria e poi lo assegni a uno o più atleti.</Text>}
+      {libraryMode && <Text style={styles.libraryHint}>{planOnly ? 'Versione solo del piano: le modifiche valgono qui e non finiscono nella libreria.' : 'Allenamento standard: lo salvi in libreria e poi lo assegni a uno o più atleti.'}</Text>}
 
       {!libraryMode && (
         <>
@@ -316,7 +317,7 @@ export default function WorkoutEditorScreen({ route, navigation }) {
           <Text style={styles.cancelButtonText}>Annulla</Text>
         </Pressable>
         <Pressable style={styles.primaryButton} onPress={onSave} disabled={saving}>
-          {saving ? <ActivityIndicator color={colors.textInverse} /> : <Text style={styles.primaryButtonText}>{libraryMode ? 'Salva in libreria' : isEdit ? 'Salva modifiche' : 'Crea workout'}</Text>}
+          {saving ? <ActivityIndicator color={colors.textInverse} /> : <Text style={styles.primaryButtonText}>{planOnly ? 'Salva nel piano' : libraryMode ? 'Salva in libreria' : isEdit ? 'Salva modifiche' : 'Crea workout'}</Text>}
         </Pressable>
       </View>
     </ScrollView>

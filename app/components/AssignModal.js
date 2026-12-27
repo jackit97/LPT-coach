@@ -24,8 +24,9 @@ export const mondayOf = (iso) => {
 };
 
 // Assegna un allenamento (mode 'workout': piu' atleti x piu' date) o un piano (mode 'plan': piu' atleti + settimana di inizio).
-export default function AssignModal({ visible, mode = 'workout', title, subtitle, onClose, onSubmit, defaultAthleteId }) {
-  const { clients } = useAthlete();
+export default function AssignModal({ visible, mode = 'workout', title, subtitle, onClose, onSubmit, defaultAthleteId, heading = 'Assegna', excludeAthleteId = null }) {
+  const { clients: allClients } = useAthlete();
+  const clients = useMemo(() => allClients.filter((client) => client.utenteid !== excludeAthleteId), [allClients, excludeAthleteId]);
   const { height } = useWindowDimensions();
   const [selected, setSelected] = useState([]);
   const [start, setStart] = useState(todayIso());
@@ -83,7 +84,7 @@ export default function AssignModal({ visible, mode = 'workout', title, subtitle
         <View style={[styles.card, { maxHeight: height - 40 }]}>
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
-              <Text style={typography.h2} numberOfLines={1}>Assegna</Text>
+              <Text style={typography.h2} numberOfLines={1}>{heading}</Text>
               <Text style={styles.subtitle} numberOfLines={2}>{title}{subtitle ? ` · ${subtitle}` : ''}</Text>
             </View>
             <Pressable onPress={onClose} hitSlop={10}><Ionicons name="close" size={26} color={colors.textMuted} /></Pressable>
@@ -152,7 +153,7 @@ export default function AssignModal({ visible, mode = 'workout', title, subtitle
               <Text style={styles.submitText}>
                 {mode === 'workout'
                   ? `Assegna ${total ? `${total} allenament${total === 1 ? 'o' : 'i'}` : ''}`
-                  : `Assegna piano${selected.length ? ` a ${selected.length} atlet${selected.length === 1 ? 'a' : 'i'}` : ''}`}
+                  : `${heading === 'Assegna' ? 'Assegna piano' : heading}${selected.length ? ` a ${selected.length} atlet${selected.length === 1 ? 'a' : 'i'}` : ''}`}
               </Text>
             )}
           </Pressable>

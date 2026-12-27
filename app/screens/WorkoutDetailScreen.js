@@ -71,7 +71,7 @@ import ActivityCharts, { ZoneBars, LapsTable, fmtClock } from '../components/Act
 import StrengthAnalysis, { WatchSetsTable } from '../components/StrengthAnalysis';
 import ChatThread from '../components/ChatThread';
 import DateField from '../components/DateField';
-import { parseBlocks, blockTitle, amountText, restText } from '../utils/functional';
+import { parseBlocks, blockTitle, amountText, restText, blockSegments, groupTitle } from '../utils/functional';
 import TypeIcon from '../components/TypeIcon';
 
 const SENSAZIONI = ['ottimo', 'buono', 'normale', 'difficile', 'pessimo'];
@@ -588,20 +588,33 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         return (
           <View style={styles.section}>
             <Text style={typography.h3}>Blocchi</Text>
-            {functionalBlocks.map((block, blockIndex) => {
-              const rows = workout.esercizi.slice(offset, offset + block.esercizi.length);
-              offset += block.esercizi.length;
-              const hint = { circuito: 'esercizi in sequenza', emom: block.esercizi.length > 1 ? 'un esercizio per intervallo, a rotazione' : 'all\'inizio di ogni intervallo', amrap: 'più giri possibili', fortime: 'il più veloce possibile' }[block.tipo];
-              return (
-                <View key={blockIndex} style={styles.fBlock}>
-                  <View style={styles.circuitBox}>
-                    <View style={styles.fBadge}><Text style={styles.fBadgeText}>{String.fromCharCode(65 + blockIndex)}</Text></View>
-                    <Text style={[styles.circuitText, { flexShrink: 1 }]}>{blockTitle(block)}</Text>
-                    {!!hint && <Text style={styles.circuitHint}>{hint}</Text>}
+            {blockSegments(functionalBlocks).map((segment, segmentIndex) => {
+              const renderBlock = ({ block, index: blockIndex }) => {
+                const rows = workout.esercizi.slice(offset, offset + block.esercizi.length);
+                offset += block.esercizi.length;
+                const hint = { circuito: 'esercizi in sequenza', emom: block.esercizi.length > 1 ? 'un esercizio per intervallo, a rotazione' : 'all\'inizio di ogni intervallo', amrap: 'più giri possibili', fortime: 'il più veloce possibile' }[block.tipo];
+                return (
+                  <View key={blockIndex} style={styles.fBlock}>
+                    <View style={styles.circuitBox}>
+                      <View style={styles.fBadge}><Text style={styles.fBadgeText}>{String.fromCharCode(65 + blockIndex)}</Text></View>
+                      <Text style={[styles.circuitText, { flexShrink: 1 }]}>{blockTitle(block)}</Text>
+                      {!!hint && <Text style={styles.circuitHint}>{hint}</Text>}
+                    </View>
+                    {!!block.nome && <Text style={styles.fBlockName}>{block.nome}</Text>}
+                    {rows.map((ex, index) => renderExercise({ ...ex, carico: null, ripetizioni: null, _fText: amountText(block.esercizi[index] || {}) }, index, null))}
+                    {!!block.recupero && <Text style={styles.fRest}>⏸ {restText(block.recupero)}</Text>}
                   </View>
-                  {!!block.nome && <Text style={styles.fBlockName}>{block.nome}</Text>}
-                  {rows.map((ex, index) => renderExercise({ ...ex, carico: null, ripetizioni: null, _fText: amountText(block.esercizi[index] || {}) }, index, null))}
-                  {!!block.recupero && <Text style={styles.fRest}>⏸ {restText(block.recupero)}</Text>}
+                );
+              };
+              if (!segment.gruppo) return renderBlock(segment.blocchi[0]);
+              // gruppo ripetuto: i suoi blocchi dentro un riquadro "Ripeti N volte"
+              return (
+                <View key={`g${segmentIndex}`} style={styles.fGroup}>
+                  <View style={styles.fGroupHead}>
+                    <Text style={styles.fGroupTimes}>{segment.gruppo.giri}×</Text>
+                    <Text style={styles.fGroupTitle}>{groupTitle(segment.gruppo)}</Text>
+                  </View>
+                  {segment.blocchi.map(renderBlock)}
                 </View>
               );
             })}
@@ -1189,6 +1202,10 @@ const styles = StyleSheet.create({
   detailLine: { ...typography.caption, marginTop: spacing.xs },
   stepRow: { backgroundColor: colors.surfaceAlt, borderRadius: radius.sm, padding: spacing.sm, marginTop: spacing.xs },
   stepTitle: { color: colors.text, fontWeight: '700', fontSize: 13 },
+  fGroup: { borderWidth: 2, borderColor: colors.primary, borderRadius: radius.md, padding: spacing.sm, marginTop: spacing.sm, backgroundColor: `${colors.primary}08` },
+  fGroupHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: 4 },
+  fGroupTimes: { fontSize: 20, fontWeight: '900', color: colors.primary },
+  fGroupTitle: { flex: 1, fontSize: 13, fontWeight: '700', color: colors.primary },
   fBlock: { marginTop: spacing.sm },
   fBadge: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   fBadgeText: { color: '#fff', fontWeight: '800', fontSize: 12 },
