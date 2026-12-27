@@ -9,6 +9,7 @@ import LogStrengthDayModal from '../components/LogStrengthDayModal';
 import { useAuth } from '../context/AuthContext';
 import { useAthlete } from '../context/AthleteContext';
 import { colors, spacing, radius, typography } from '../theme';
+import { sportInfo } from '../utils/endurance';
 
 export default function StrengthSheetDetailScreen({ route, navigation }) {
   const { isCoach } = useAuth();
@@ -33,7 +34,7 @@ export default function StrengthSheetDetailScreen({ route, navigation }) {
     try {
       await api.post('/library-sheets', {
         nome: sheet.nome,
-        giorni: sheet.giorni.map((day) => ({ nome: day.nome, note: day.note, esercizi: day.esercizi })),
+        giorni: sheet.giorni.map((day) => ({ nome: day.nome, note: day.note, esercizi: day.esercizi, tipo: day.tipo, cardioTemplateId: day.cardio?.templateid || null, cardio: day.cardio || null })),
       });
       setSavedToLibrary(true);
       Alert.alert('Libreria', `"${sheet.nome}" salvata in Libreria › Schede con tutte le ${sheet.giorni.length} giornate.`);
@@ -108,7 +109,15 @@ export default function StrengthSheetDetailScreen({ route, navigation }) {
               )}
             </Pressable>
           ))}
-          {!day.esercizi.length && <Text style={typography.caption}>Nessun esercizio associato.</Text>}
+          {day.tipo === 'cardio' && day.cardio ? (
+            <View style={styles.cardioBox}>
+              <Ionicons name="pulse" size={20} color={sportInfo(day.cardio.sport)?.color || colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardioName}>{day.cardio.nome}</Text>
+                <Text style={styles.cardioMeta}>Cardio · {sportInfo(day.cardio.sport)?.label || day.cardio.sport}{day.cardio.durata_minuti ? ` · ${day.cardio.durata_minuti} min` : ''} · fasi e zone nell'allenamento del calendario</Text>
+              </View>
+            </View>
+          ) : !day.esercizi.length && <Text style={typography.caption}>Nessun esercizio associato.</Text>}
         </View>
       ))}
       <LogStrengthDayModal
@@ -132,6 +141,9 @@ export default function StrengthSheetDetailScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  cardioBox: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, marginTop: spacing.xs },
+  cardioName: { fontSize: 15, fontWeight: '800', color: colors.text },
+  cardioMeta: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
   screen: { flex: 1, backgroundColor: colors.bg },
   content: { padding: spacing.lg, paddingBottom: 60, maxWidth: 900, width: '100%', alignSelf: 'center' },
   hint: { ...typography.caption, marginTop: spacing.sm, color: colors.accent, fontWeight: '600' },

@@ -445,10 +445,11 @@ app.post('/templates', async (c) => {
   if (!fields.nome) return c.json({ message: 'Dai un nome all\'allenamento' }, 400);
   const sql = db(c.env);
   const rows = await sql`
-    INSERT INTO workouttemplates (ptuserid, nometemplate, notegenerali, tipo, durata_minuti, durata_secondi, endurance_json, rpe_pianificato, funzionale_json)
-    VALUES (${user.userId}, ${fields.nome}, ${fields.note}, ${fields.tipo}, ${fields.durataMinuti}, ${fields.durataSecondi}, ${fields.enduranceJson}, ${fields.rpe}, ${fields.funzionaleJson})
+    INSERT INTO workouttemplates (ptuserid, nometemplate, notegenerali, tipo, durata_minuti, durata_secondi, endurance_json, rpe_pianificato, funzionale_json, solo_piano)
+    VALUES (${user.userId}, ${fields.nome}, ${fields.note}, ${fields.tipo}, ${fields.durataMinuti}, ${fields.durataSecondi}, ${fields.enduranceJson}, ${fields.rpe}, ${fields.funzionaleJson}, ${body.soloPiano === true})
     RETURNING templateid
   `;
+  // soloPiano: allenamento creato dentro un piano o una scheda, non compare nella libreria
   await saveTemplateExercises(sql, rows[0].templateid, body.esercizi || []);
   return c.json(await getTemplate(sql, rows[0].templateid, user.userId), 201);
 });
@@ -619,9 +620,14 @@ async function cleanupPlanCopies(sql, coachId) {
       DELETE FROM workouttemplates t
       WHERE t.ptuserid = ${coachId} AND t.solo_piano AND t.createdat < NOW() - INTERVAL '1 day'
         AND NOT EXISTS (SELECT 1 FROM library_plan_items i WHERE i.templateid = t.templateid)
+        AND NOT EXISTS (SELECT 1 FROM schedeallenamento s WHERE s.cardio_templateid = t.templateid)
+        AND NOT EXISTS (
+          SELECT 1 FROM library_sheets ls, jsonb_array_elements(CASE WHEN ls.giorni_json ~ '^\s*\[' THEN ls.giorni_json::jsonb ELSE '[]'::jsonb END) AS d
+          WHERE ls.coach_userid = ${coachId} AND (d ->> 'cardioTemplateId') ~ '^[0-9]+$' AND (d ->> 'cardioTemplateId')::int = t.templateid
+        )
     `;
   } catch (error) {
-    if (!/solo_piano/.test(String(error?.message))) throw error;
+    if (!/solo_piano|cardio_templateid|library_sheets/.test(String(error?.message))) throw error;
   }
 }
 

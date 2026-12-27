@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { Switch } from 'react-native';
-import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator, Alert, Modal, FlatList } from 'react-native';
+import { sportInfo } from '../utils/endurance';
 import api from '../api/client';
 import DateField from '../components/DateField';
 import ValuePicker from '../components/ValuePicker';
@@ -68,6 +70,7 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
   const [giorni, setGiorni] = useState(() => (editSheet
     ? editSheet.giorni.map((day, index) => ({
       schedaid: day.schedaid, nomeGiorno: day.nome, data: '', daysAfter: 0, note: day.note || '', index,
+      tipo: day.tipo === 'cardio' && day.cardio ? 'cardio' : 'forza', cardio: day.tipo === 'cardio' ? day.cardio || null : null,
       esercizi: day.esercizi.map((exercise) => newExercise({
         esercizioid: exercise.esercizioid, nome: exercise.nome || '', serie: exercise.serie ?? '', ripetizioni: exercise.ripetizioni ?? '',
         recupero: exercise.recupero ?? '', descrizione: exercise.descrizione ?? '', note: exercise.note ?? '', videoUrl: exercise.legacy_video_url || null, superserie: exercise.superserie || null, riscaldamento: exercise.riscaldamento === true,
@@ -76,6 +79,8 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
     : librarySource?.giorni?.length
       ? librarySource.giorni.map((day, index) => ({
         nomeGiorno: day.nome, data: '', daysAfter: index === 0 ? 0 : 2, note: day.note || '', index,
+        tipo: day.tipo === 'cardio' && day.cardioTemplateId ? 'cardio' : 'forza',
+        cardio: day.tipo === 'cardio' && day.cardioTemplateId ? { ...(day.cardio || {}), templateid: day.cardioTemplateId } : null,
         esercizi: (day.esercizi?.length ? day.esercizi : [{}]).map((exercise) => newExercise({
           nome: exercise.nome || '', serie: exercise.serie ?? '', ripetizioni: exercise.ripetizioni ?? '', recupero: exercise.recupero ?? '',
           descrizione: exercise.descrizione ?? '', note: exercise.note ?? '', videoUrl: exercise.videoUrl || null, superserie: exercise.superserie || null, riscaldamento: exercise.riscaldamento === true,
@@ -94,6 +99,87 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
     return updated;
   }));
   const updateExercise = (dayIndex, exerciseIndex, field, value) => setGiorni((current) => current.map((day, i) => i === dayIndex ? { ...day, esercizi: day.esercizi.map((exercise, j) => j === exerciseIndex ? { ...exercise, [field]: value } : exercise) } : day));
+  // ---- giorni cardio: allenamento endurance "solo scheda" (non compare nella libreria) ----
+  const [cardioPicker, setCardioPicker] = useState(null); // indice del giorno
+  const [enduranceLibrary, setEnduranceLibrary] = useState([]);
+  const [cardioBusy, setCardioBusy] = useState(null);
+  const ownCopies = useRef(new Set()); // versioni create in questa modifica: si possono cambiare senza toccare altre schede
+  const cardioInfo = (template) => {
+    let endurance = {};
+    try { endurance = JSON.parse(template.endurance_json || '{}') || {}; } catch { endurance = {}; }
+    return { templateid: template.templateid, nome: template.nometemplate, sport: endurance.sport || 'corsa', durata_minuti: template.durata_minuti || Number(endurance.duration_minutes) || null };
+  };
+  const setDayType = (dayIndex, tipo) => setGiorni((current) => current.map((day, i) => (i === dayIndex ? { ...day, tipo } : day)));
+  const openCardioPicker = async (dayIndex) => {
+    setCardioPicker(dayIndex);
+    try {
+      const { data } = await api.get('/workouts/templates/mine');
+      setEnduranceLibrary((data || []).filter((template) => template.tipo === 'endurance'));
+    } catch { setEnduranceLibrary([]); }
+  };
+  const editCardioTemplate = (templateid) => navigation.navigate('EnduranceWorkoutEditor', { libraryTemplateId: templateid, planOnly: true, ownerLabel: 'scheda' });
+  const chooseCardio = async (dayIndex, template) => {
+    setCardioBusy(dayIndex);
+    try {
+      const { data: copy } = await api.post(`/workouts/templates/${template.templateid}/duplicate`, { soloPiano: true });
+      ownCopies.current.add(copy.templateid);
+      setGiorni((current) => current.map((day, i) => (i === dayIndex ? { ...day, tipo: 'cardio', cardio: cardioInfo(copy), esercizi: day.esercizi } : day)));
+      setCardioPicker(null);
+    } catch (error) {
+      Alert.alert('Errore', error?.response?.data?.message || 'Impossibile usare questo allenamento');
+    } finally { setCardioBusy(null); }
+  };
+  const createCardio = async (dayIndex) => {
+    setCardioBusy(dayIndex);
+    try {
+      const day = giorni[dayIndex];
+      const { data: created } = await api.post('/workouts/templates', {
+        nomeTemplate: `${nome.trim() || 'Scheda'} · ${day.nomeGiorno || `Giorno ${dayIndex + 1}`} cardio`, tipo: 'endurance', soloPiano: true,
+        endurance: { sport: 'corsa', duration_minutes: 30, steps_json: [] },
+      });
+      ownCopies.current.add(created.templateid);
+      setGiorni((current) => current.map((item, i) => (i === dayIndex ? { ...item, tipo: 'cardio', cardio: cardioInfo(created) } : item)));
+      setCardioPicker(null);
+      editCardioTemplate(created.templateid);
+    } catch (error) {
+      Alert.alert('Errore', error?.response?.data?.message || 'Impossibile creare l\'allenamento cardio');
+    } finally { setCardioBusy(null); }
+  };
+  // modifica: se la versione arriva da un'altra scheda (o dalla libreria delle schede) se ne fa prima una copia
+  const editCardio = async (dayIndex) => {
+    const cardio = giorni[dayIndex]?.cardio;
+    if (!cardio?.templateid) return;
+    if (ownCopies.current.has(cardio.templateid)) { editCardioTemplate(cardio.templateid); return; }
+    setCardioBusy(dayIndex);
+    try {
+      const { data: copy } = await api.post(`/workouts/templates/${cardio.templateid}/duplicate`, { soloPiano: true });
+      ownCopies.current.add(copy.templateid);
+      setGiorni((current) => current.map((day, i) => (i === dayIndex ? { ...day, cardio: cardioInfo(copy) } : day)));
+      editCardioTemplate(copy.templateid);
+    } catch (error) {
+      Alert.alert('Errore', error?.response?.data?.message || 'Impossibile modificare l\'allenamento cardio');
+    } finally { setCardioBusy(null); }
+  };
+  // tornando dall'editor endurance: nome, sport e durata aggiornati
+  const giorniRef = useRef(giorni);
+  giorniRef.current = giorni;
+  const focusedOnce = useRef(false);
+  useFocusEffect(useCallback(() => {
+    if (focusedOnce.current) {
+      giorniRef.current.forEach((day, dayIndex) => {
+        if (day.tipo !== 'cardio' || !day.cardio?.templateid) return;
+        api.get(`/workouts/templates/${day.cardio.templateid}`).then(({ data }) => {
+          if (data) setGiorni((current) => current.map((item, i) => (i === dayIndex && item.cardio?.templateid === data.templateid ? { ...item, cardio: cardioInfo(data) } : item)));
+        }).catch(() => {});
+      });
+    }
+    focusedOnce.current = true;
+  }, []));
+  const dayPayload = (day) => (day.tipo === 'cardio'
+    ? { tipo: 'cardio', cardioTemplateId: day.cardio?.templateid || null, esercizi: [] }
+    : { tipo: 'forza', cardioTemplateId: null, esercizi: normalizeSupersets(day.esercizi.filter((exercise) => exercise.nome.trim())).map(({ key, ...exercise }) => exercise) });
+  const missingCardio = () => giorni.some((day) => day.tipo === 'cardio' && !day.cardio?.templateid);
+
   const addExercise = (dayIndex) => setGiorni((current) => current.map((day, i) => i === dayIndex ? { ...day, esercizi: [...day.esercizi, newExercise()] } : day));
   const removeExercise = (dayIndex, exerciseIndex) => setGiorni((current) => current.map((day, i) => i === dayIndex ? { ...day, esercizi: normalizeSupersets(day.esercizi.filter((_, j) => j !== exerciseIndex)) } : day));
   const reorderExercise = (dayIndex, from, to) => {
@@ -133,6 +219,7 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
   const preview = useMemo(() => (auto ? autoSchedule(datainizio, datafine, weekdays, giorni.length) : []), [auto, datainizio, datafine, weekdays, giorni.length]);
   const saveEdit = async () => {
     if (!nome.trim() || !datafine) return Alert.alert('Errore', 'Inserisci nome e data di scadenza');
+    if (missingCardio()) return Alert.alert('Errore', 'Scegli l\'allenamento di ogni giorno cardio');
     if (datainizio && datafine < datainizio) return Alert.alert('Errore', 'La data scadenza deve essere successiva alla data inizio');
     if (!editAuto && giorni.some((day) => !day.schedaid && !day.data)) return Alert.alert('Errore', 'Indica la data del primo allenamento per ogni giorno nuovo');
     setSaving(true);
@@ -145,12 +232,12 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         nuoviGiorni: giorni.filter((day) => !day.schedaid).map((day) => ({
           data: day.data || null,
           note: day.note,
-          esercizi: normalizeSupersets(day.esercizi.filter((exercise) => exercise.nome.trim())).map(({ key, ...exercise }) => exercise),
+          ...dayPayload(day),
         })),
         giorni: giorni.filter((day) => day.schedaid).map((day) => ({
           schedaid: day.schedaid,
           note: day.note,
-          esercizi: normalizeSupersets(day.esercizi.filter((exercise) => exercise.nome.trim())).map(({ key, ...exercise }) => exercise),
+          ...dayPayload(day),
         })),
       });
       Alert.alert('Scheda aggiornata', data?.message || 'Modifiche salvate');
@@ -164,6 +251,7 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
   // scheda della libreria: solo nome, giornate ed esercizi
   const saveTemplate = async () => {
     if (!nome.trim()) return Alert.alert('Errore', 'Dai un nome alla scheda');
+    if (missingCardio()) return Alert.alert('Errore', 'Scegli l\'allenamento di ogni giorno cardio');
     setSaving(true);
     try {
       const body = {
@@ -171,7 +259,8 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         giorni: giorni.map((day, index) => ({
           nome: day.nomeGiorno || `Giorno ${index + 1}`,
           note: day.note,
-          esercizi: normalizeSupersets(day.esercizi.filter((exercise) => exercise.nome.trim())).map(({ key, ...exercise }) => exercise),
+          ...dayPayload(day),
+          cardio: day.tipo === 'cardio' ? day.cardio : null,
         })),
       };
       if (route.params?.librarySheet?.sheet_id) await api.put(`/library-sheets/${route.params.librarySheet.sheet_id}`, body);
@@ -189,9 +278,10 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
     if (!nome.trim() || !datainizio || !datafine || (!auto && !giorni.some((day) => day.data))) return Alert.alert('Errore', 'Inserisci nome scheda, data inizio e data scadenza');
     if (auto && !weekdays.length) return Alert.alert('Errore', 'Scegli i giorni della settimana in cui l\'atleta si allena');
     if (datafine < datainizio) return Alert.alert('Errore', 'La data scadenza deve essere successiva alla data inizio');
+    if (missingCardio()) return Alert.alert('Errore', 'Scegli l\'allenamento di ogni giorno cardio');
     setSaving(true);
     try {
-      const payloadDays = giorni.map((day) => ({ ...day, esercizi: normalizeSupersets(day.esercizi.filter((exercise) => exercise.nome.trim())).map(({ key, ...exercise }) => exercise) }));
+      const payloadDays = giorni.map(({ cardio, ...day }) => ({ ...day, ...dayPayload({ ...day, cardio }) }));
       const { data } = await api.post('/calendar/strength-sheets', { utenteId: targetUserId, nome: nome.trim(), dataInizio: datainizio, datafine, giorni: payloadDays, ...(auto ? { programmazione: 'auto', giorniSettimana: weekdays } : {}) });
       if (auto) Alert.alert('Scheda creata', `${data?.occorrenze || 0} allenamenti inseriti in calendario sui giorni scelti.`);
       navigation.goBack();
@@ -249,6 +339,7 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         <View style={{ flex: 1 }}>
           <Text style={typography.h2}>{day.nomeGiorno || `Giorno ${dayIndex + 1}`}</Text>
           {(() => {
+            if (day.tipo === 'cardio') return null;
             const seconds = strengthSeconds(day.esercizi);
             return seconds > 0 ? <Text style={styles.durationHint}>⏱ Durata stimata ~{Math.max(5, Math.round(seconds / 300) * 5)} min (serie × lavoro + recupero)</Text> : null;
           })()}
@@ -260,7 +351,50 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         : <><Text style={styles.label}>Primo allenamento di questo giorno</Text><DateField value={day.data} onChange={(value) => updateDay(dayIndex, 'data', value)} /><Text style={styles.editHint}>Poi si ripete ogni settimana fino alla scadenza della scheda.</Text></>)}
       {!auto && !isEdit && !templateMode && <><Text style={styles.label}>Data calcolata</Text><DateField value={day.data} onChange={(value) => updateDay(dayIndex, 'data', value)} /></>}
       {!auto && !isEdit && !templateMode && dayIndex > 0 && <><Text style={styles.label}>Dopo quanti giorni dal giorno precedente?</Text><TextInput value={String(day.daysAfter)} onChangeText={(value) => updateDayInterval(dayIndex, value)} keyboardType="numeric" style={styles.input} placeholder="Giorni" /></>}
-      <Text style={styles.label}>Note giornata</Text><TextInput value={day.note} onChangeText={(value) => updateDay(dayIndex, 'note', value)} style={styles.input} placeholder="Obiettivo del giorno" />
+      <View style={styles.typeSwitch}>
+        {[['forza', 'Forza', 'barbell-outline'], ['cardio', 'Cardio', 'heart-outline']].map(([key, label, icon]) => {
+          const active = (day.tipo || 'forza') === key;
+          return (
+            <Pressable key={key} style={[styles.typeOption, active && styles.typeOptionActive]} onPress={() => setDayType(dayIndex, key)} accessibilityRole="radio" accessibilityState={{ checked: active }}>
+              <Ionicons name={icon} size={16} color={active ? '#fff' : colors.textMuted} />
+              <Text style={[styles.typeOptionText, active && styles.typeOptionTextActive]}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <Text style={styles.label}>Note giornata</Text><TextInput value={day.note} onChangeText={(value) => updateDay(dayIndex, 'note', value)} style={styles.input} accessibilityLabel="Note giornata" />
+      {day.tipo === 'cardio' ? (
+        <View style={styles.cardioCard}>
+          {day.cardio?.templateid ? (
+            <>
+              <View style={styles.cardioHead}>
+                <Ionicons name="pulse" size={20} color={sportInfo(day.cardio.sport)?.color || colors.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardioName} numberOfLines={2}>{day.cardio.nome}</Text>
+                  <Text style={styles.cardioMeta}>{sportInfo(day.cardio.sport)?.label || day.cardio.sport}{day.cardio.durata_minuti ? ` · ${day.cardio.durata_minuti} min` : ''}</Text>
+                </View>
+              </View>
+              <View style={styles.cardioActions}>
+                <Pressable style={styles.cardioBtn} onPress={() => editCardio(dayIndex)} disabled={cardioBusy === dayIndex}>
+                  {cardioBusy === dayIndex ? <ActivityIndicator color={colors.primary} size="small" /> : <Text style={styles.cardioBtnText}>Modifica fasi</Text>}
+                </Pressable>
+                <Pressable style={styles.cardioBtn} onPress={() => openCardioPicker(dayIndex)}><Text style={styles.cardioBtnText}>Cambia</Text></Pressable>
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={styles.cardioMeta}>In calendario questo giorno diventa un allenamento endurance (fasi, zone, invio a Garmin).</Text>
+              <View style={styles.cardioActions}>
+                <Pressable style={styles.cardioBtn} onPress={() => openCardioPicker(dayIndex)}><Text style={styles.cardioBtnText}>Scegli dalla libreria</Text></Pressable>
+                <Pressable style={styles.cardioBtn} onPress={() => createCardio(dayIndex)} disabled={cardioBusy === dayIndex}>
+                  {cardioBusy === dayIndex ? <ActivityIndicator color={colors.primary} size="small" /> : <Text style={styles.cardioBtnText}>Crea nuovo</Text>}
+                </Pressable>
+              </View>
+            </>
+          )}
+          <Text style={styles.cardioNote}>È una versione solo di questa scheda: le modifiche non cambiano la libreria.</Text>
+        </View>
+      ) : <>
       {day.esercizi.length > 1 && <Text style={styles.dragHint}>Trascina ≡ (o usa le frecce) per cambiare l'ordine degli esercizi</Text>}
       <DraggableList
         data={day.esercizi}
@@ -292,13 +426,60 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
       </View>}
       />
 <Pressable style={styles.addExerciseBtn} onPress={() => addExercise(dayIndex)}><Text style={styles.addExerciseText}>+ Aggiungi esercizio</Text></Pressable>
+      </>}
     </View>)}
     {isEdit && giorni.length < 7 && <Pressable style={styles.addDay} onPress={addEditDay}><Text style={styles.addDayText}>+ Aggiungi giorno ({giorni.length}/7)</Text></Pressable>}
     {!isEdit && giorni.length < 7 && <Pressable style={styles.addDay} onPress={addDay}><Text style={styles.addDayText}>+ Aggiungi giorno ({giorni.length}/7)</Text></Pressable>}
+    <Modal visible={cardioPicker !== null} transparent animationType="slide" onRequestClose={() => setCardioPicker(null)}>
+      <View style={styles.pickerOverlay}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setCardioPicker(null)} />
+        <View style={styles.pickerCard}>
+          <Text style={typography.h2}>Allenamento cardio</Text>
+          <Text style={styles.cardioMeta}>Scegli un allenamento endurance della libreria: nella scheda ne viene usata una copia.</Text>
+          <FlatList
+            data={enduranceLibrary}
+            keyExtractor={(item) => String(item.templateid)}
+            style={{ maxHeight: 380, marginTop: spacing.sm }}
+            renderItem={({ item }) => {
+              const info = cardioInfo(item);
+              return (
+                <Pressable style={styles.pickRow} onPress={() => chooseCardio(cardioPicker, item)} disabled={cardioBusy !== null}>
+                  <View style={[styles.pickDot, { backgroundColor: sportInfo(info.sport)?.color || colors.primary }]} />
+                  <Text style={styles.pickName} numberOfLines={1}>{item.nometemplate}</Text>
+                  {!!info.durata_minuti && <Text style={styles.cardioMeta}>{info.durata_minuti} min</Text>}
+                </Pressable>
+              );
+            }}
+            ListEmptyComponent={<Text style={styles.cardioMeta}>Nessun allenamento endurance in libreria.</Text>}
+          />
+          <Pressable style={[styles.cardioBtn, { marginTop: spacing.md, alignSelf: 'stretch' }]} onPress={() => createCardio(cardioPicker)} disabled={cardioBusy !== null}>
+            <Text style={styles.cardioBtnText}>+ Crea un allenamento nuovo</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
     <View style={styles.actions}><Pressable style={styles.cancel} onPress={() => navigation.goBack()} disabled={saving}><Text>Annulla</Text></Pressable><Pressable style={styles.save} onPress={save} disabled={saving}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{templateMode ? 'Salva in libreria' : isEdit ? 'Salva modifiche' : 'Salva scheda'}</Text>}</Pressable></View>
   </ScrollView>;
 }
 
 const styles = StyleSheet.create({
+  typeSwitch: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  typeOption: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 8, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  typeOptionActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  typeOptionText: { fontWeight: '700', color: colors.textMuted },
+  typeOptionTextActive: { color: '#fff' },
+  cardioCard: { marginTop: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, gap: spacing.sm },
+  cardioHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  cardioName: { fontSize: 16, fontWeight: '800', color: colors.text },
+  cardioMeta: { fontSize: 13, color: colors.textMuted },
+  cardioActions: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
+  cardioBtn: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.surface, alignItems: 'center' },
+  cardioBtnText: { color: colors.primary, fontWeight: '700' },
+  cardioNote: { fontSize: 12, color: colors.textMuted },
+  pickerOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end', alignItems: 'center' },
+  pickerCard: { width: '100%', maxWidth: 640, backgroundColor: colors.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.lg },
+  pickRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
+  pickDot: { width: 10, height: 10, borderRadius: 5 },
+  pickName: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },
   dayTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   durationHint: { fontSize: 13, color: colors.primary, fontWeight: '700', marginTop: 2 }, warmupRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 4, marginBottom: spacing.xs }, warmupLabel: { fontSize: 13, fontWeight: '700', color: colors.text }, warmupHint: { ...typography.caption, fontSize: 11 }, ssBadge: { alignSelf: 'flex-start', color: '#fff', backgroundColor: SUPERSET_COLOR, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, fontSize: 11, fontWeight: '800', marginBottom: 4, overflow: 'hidden' }, ssToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderWidth: 1, borderColor: SUPERSET_COLOR, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, marginTop: 2 }, ssToggleOn: { backgroundColor: SUPERSET_COLOR }, ssToggleText: { color: SUPERSET_COLOR, fontWeight: '700', fontSize: 12 }, ssToggleTextOn: { color: '#fff' }, addExerciseBtn: { marginTop: spacing.sm, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.md, alignItems: 'center', backgroundColor: colors.primaryLight },   addExerciseText: { color: colors.primary, fontWeight: '800', fontSize: 15 },  editHint: { ...typography.caption, marginTop: spacing.xs, color: colors.primary }, dragHint: { ...typography.caption, marginTop: spacing.sm }, exerciseRow: { flexDirection: 'row', gap: spacing.xs, alignItems: 'flex-start' }, exerciseDragging: { borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.primaryLight }, exerciseTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs }, exerciseNumber: { width: 20, fontWeight: '800', color: colors.primary, textAlign: 'center' }, removeBtn: { padding: 6 }, autoCard: { marginTop: spacing.lg, backgroundColor: colors.primaryLight, borderRadius: radius.md, padding: spacing.md }, autoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, autoTitle: { fontSize: 15, fontWeight: '800', color: colors.primary }, autoHint: { ...typography.caption, marginTop: 4 }, weekdays: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: spacing.sm }, weekday: { borderWidth: 1, borderColor: colors.primary, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surface }, weekdayActive: { backgroundColor: colors.primary }, weekdayText: { color: colors.primary, fontWeight: '700' }, weekdayTextActive: { color: '#fff' }, preview: { marginTop: spacing.sm, backgroundColor: colors.surface, borderRadius: radius.sm, padding: spacing.sm }, previewTitle: { fontSize: 12, fontWeight: '800', color: colors.text, marginBottom: 4 }, previewRow: { fontSize: 12, color: colors.textMuted, textTransform: 'capitalize' }, screen: { flex: 1, backgroundColor: colors.bg }, content: { padding: spacing.lg, paddingBottom: spacing.xxl }, label: { ...typography.caption, marginTop: spacing.md, marginBottom: spacing.xs }, input: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, backgroundColor: colors.surface, marginBottom: spacing.xs }, dayCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, marginTop: spacing.lg }, exercise: { backgroundColor: colors.surfaceAlt, padding: spacing.sm, borderRadius: radius.sm, marginTop: spacing.sm }, suggestion: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: spacing.sm }, suggestionText: { color: colors.text, fontWeight: '600' }, row: { flexDirection: 'row', gap: spacing.xs }, small: { flex: 1, minWidth: 64 }, medium: { flex: 2, minWidth: 0 }, addLink: { color: colors.primary, fontWeight: '700', marginTop: spacing.sm }, addDay: { borderWidth: 1, borderStyle: 'dashed', borderColor: colors.primary, borderRadius: radius.md, padding: spacing.md, alignItems: 'center', marginTop: spacing.lg }, addDayText: { color: colors.primary, fontWeight: '700' }, actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xl }, cancel: { flex: 1, backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: spacing.md, alignItems: 'center' }, save: { flex: 1, backgroundColor: colors.primary, borderRadius: radius.md, padding: spacing.md, alignItems: 'center' }, saveText: { color: '#fff', fontWeight: '700' } });

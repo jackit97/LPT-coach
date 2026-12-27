@@ -965,3 +965,7 @@ CREATE INDEX IF NOT EXISTS idx_push_subscriptions_utente ON lptapp.push_subscrip
 
 -- 20261227_allenamenti_solo_piano.sql
 ALTER TABLE lptapp.workouttemplates ADD COLUMN IF NOT EXISTS solo_piano BOOLEAN NOT NULL DEFAULT false;
+
+-- 20261227_giorni_cardio.sql
+ALTER TABLE lptapp.schedeallenamento ADD COLUMN IF NOT EXISTS tipo_giorno VARCHAR(10) NOT NULL DEFAULT 'forza';
+ALTER TABLE lptapp.schedeallenamento ADD COLUMN IF NOT EXISTS cardio_templateid INT REFERENCES lptapp.workouttemplates(templateid) ON DELETE SET NULL;

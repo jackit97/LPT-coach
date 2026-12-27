@@ -17,6 +17,12 @@ function cleanDays(giorni) {
   return (Array.isArray(giorni) ? giorni : []).slice(0, 7).map((day, index) => ({
     nome: str(day?.nome || day?.nomeGiorno, 100) || `Giorno ${index + 1}`,
     note: str(day?.note, 1000),
+    // giorno cardio: allenamento endurance (versione solo scheda) al posto degli esercizi
+    tipo: day?.tipo === 'cardio' && Number(day?.cardioTemplateId) ? 'cardio' : 'forza',
+    cardioTemplateId: day?.tipo === 'cardio' && Number(day?.cardioTemplateId) ? Number(day.cardioTemplateId) : null,
+    cardio: day?.tipo === 'cardio' && day?.cardio && typeof day.cardio === 'object'
+      ? { nome: str(day.cardio.nome, 150), sport: str(day.cardio.sport, 20) || 'corsa', durata_minuti: Number(day.cardio.durata_minuti) || null }
+      : null,
     esercizi: (Array.isArray(day?.esercizi) ? day.esercizi : [])
       .filter((exercise) => str(exercise?.nome, 200))
       .slice(0, 40)

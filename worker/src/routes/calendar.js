@@ -99,6 +99,66 @@ app.put('/:id{[0-9]+}/functional', roleCheck('personal_trainer'), async (c) => {
   return c.json({ ...updated[0], garmin });
 });
 
+// Giorni cardio delle schede: gli allenamenti in calendario del giorno (creati come quelli di forza) diventano
+// allenamenti endurance con la loro sessione (fasi, zone, sport) presa dall'allenamento endurance del giorno.
+// Poche query qualunque sia il numero di allenamenti (Cloudflare limita le query per richiesta).
+async function materializeCardioDays(sql, utenteId) {
+  let todo;
+  try {
+    todo = await sql`
+      SELECT w.workout_id, w.data, w.titolo, t.endurance_json, t.durata_minuti, t.durata_secondi, t.rpe_pianificato, t.notegenerali
+      FROM calendar_workouts w
+      JOIN schedeallenamento s ON s.schedaid = w.schedaid
+      JOIN workouttemplates t ON t.templateid = s.cardio_templateid
+      WHERE w.utenteid = ${utenteId} AND s.tipo_giorno = 'cardio' AND w.endurance_session_id IS NULL AND w.stato <> 'completato'
+    `;
+  } catch (error) {
+    if (/tipo_giorno|cardio_templateid/.test(String(error?.message))) return; // migrazione 20261227 non ancora applicata
+    throw error;
+  }
+  if (!todo.length) return;
+  let plan = (await sql`SELECT plan_id FROM endurance_plans WHERE user_id = ${utenteId} AND is_active = 1 ORDER BY plan_id DESC LIMIT 1`)[0];
+  if (!plan) {
+    const first = isoDay(todo[0].data);
+    plan = (await sql`
+      INSERT INTO endurance_plans (user_id, title, block, start_date, end_date, weeks, is_active)
+      VALUES (${utenteId}, 'Allenamenti endurance', 'workout', ${first}, ${first}, 1, 1) RETURNING plan_id
+    `)[0];
+  }
+  const ids = (await sql`
+    SELECT array_agg(nextval(pg_get_serial_sequence(${sql.table('endurance_sessions')}::text, 'session_id'))) AS ids FROM generate_series(1, ${todo.length}::int)
+  `)[0].ids.map(Number);
+  const int = (value) => { const n = Math.round(Number(value)); return Number.isFinite(n) && n > 0 ? n : null; };
+  const sessions = todo.map((row, index) => {
+    let e = {};
+    try { e = JSON.parse(row.endurance_json || '{}') || {}; } catch { e = {}; }
+    const minutes = int(e.duration_minutes) || int(row.durata_minuti) || 0;
+    return {
+      session_id: ids[index], plan_id: plan.plan_id, workout_id: row.workout_id, date: isoDay(row.data), title: String(row.titolo || 'Cardio').slice(0, 200),
+      zone: e.zone ? String(e.zone).slice(0, 10) : null, duration_minutes: minutes, duration_seconds: int(e.duration_seconds) || int(row.durata_secondi) || (minutes ? minutes * 60 : null),
+      target: e.target ? String(e.target).slice(0, 100) : null, description: e.description || row.notegenerali || null, rpe_target: int(e.rpe_target) || int(row.rpe_pianificato),
+      steps_text: e.steps_text || null, steps_json: e.steps_json ? (typeof e.steps_json === 'string' ? e.steps_json : JSON.stringify(e.steps_json)) : null,
+      sport: e.sport ? String(e.sport).slice(0, 20) : 'corsa', elevation_m: int(e.elevation_m), video_urls_json: e.video_urls_json || null,
+    };
+  });
+  const json = JSON.stringify(sessions);
+  await sql`
+    INSERT INTO endurance_sessions (session_id, plan_id, "date", title, zone, duration_minutes, duration_seconds, target, description,
+                                    rpe_target, steps_text, steps_json, sport, elevation_m, video_urls_json)
+    SELECT session_id, plan_id, "date", title, zone, duration_minutes, duration_seconds, target, description,
+           rpe_target, steps_text, steps_json, sport, elevation_m, video_urls_json
+    FROM jsonb_to_recordset(${json}::jsonb) AS x(session_id int, plan_id int, "date" date, title text, zone text, duration_minutes int,
+      duration_seconds int, target text, description text, rpe_target int, steps_text text, steps_json text, sport text, elevation_m int, video_urls_json text)
+  `;
+  await sql`
+    UPDATE calendar_workouts w SET tipo = 'endurance', endurance_session_id = x.session_id, sport = x.sport,
+      durata_minuti = NULLIF(x.duration_minutes, 0), durata_secondi = x.duration_seconds, rpe_pianificato = x.rpe_target, updated_at = NOW()
+    FROM jsonb_to_recordset(${json}::jsonb) AS x(workout_id int, session_id int, sport text, duration_minutes int, duration_seconds int, rpe_target int)
+    WHERE w.workout_id = x.workout_id
+  `;
+  await sql`DELETE FROM calendar_workout_exercises WHERE workout_id = ANY(${todo.map((row) => row.workout_id)})`;
+}
+
 async function syncSourceWorkouts(sql, utenteId, includeStrength) {
   if (includeStrength) await sql`
     INSERT INTO calendar_workouts
@@ -193,6 +253,7 @@ async function syncSourceWorkouts(sql, utenteId, includeStrength) {
         SELECT 1 FROM calendar_workouts w WHERE w.endurance_session_id = s.session_id
       )
   `;
+  if (includeStrength) await materializeCardioDays(sql, utenteId);
 }
 
 // GET /calendar?utenteId=&from=YYYY-MM-DD&to=YYYY-MM-DD
@@ -398,6 +459,13 @@ app.get('/strength-sheets', async (c) => {
     GROUP BY schedaid
   `;
   const dayStats = new Map(statsRows.map((row) => [row.schedaid, { ultima_volta: row.ultima_volta ? isoDay(row.ultima_volta) : null, prossima_volta: row.prossima_volta ? isoDay(row.prossima_volta) : null, volte: row.volte }]));
+  // giorni cardio: nome, sport e durata dell'allenamento endurance del giorno
+  const cardioIds = [...new Set(rows.filter((row) => row.tipo_giorno === 'cardio' && row.cardio_templateid).map((row) => row.cardio_templateid))];
+  const cardioOf = new Map((cardioIds.length ? await sql`
+    SELECT templateid, nometemplate, (endurance_json::jsonb ->> 'sport') AS sport,
+           COALESCE(durata_minuti, CASE WHEN (endurance_json::jsonb ->> 'duration_minutes') ~ '^[0-9]+$' THEN (endurance_json::jsonb ->> 'duration_minutes')::int END) AS durata_minuti
+    FROM workouttemplates WHERE templateid = ANY(${cardioIds})
+  ` : []).map((row) => [row.templateid, { templateid: row.templateid, nome: row.nometemplate, durata_minuti: row.durata_minuti, sport: row.sport || 'corsa' }]));
   const groups = new Map();
   for (const row of rows) {
     const match = String(row.nomescheda || '').match(/^(.*?)(?:\s+-\s+Giorno\s+([A-Za-z0-9]+))?$/i);
@@ -407,7 +475,8 @@ app.get('/strength-sheets', async (c) => {
     const dayName = match?.[2] ? `Giorno ${match[2]}` : 'Giorno 1';
     if (!group.giorni.has(row.schedaid)) {
       const stats = dayStats.get(row.schedaid) || {};
-      group.giorni.set(row.schedaid, { schedaid: row.schedaid, nome: dayName, note: row.notegenerali || '', data: row.datainizio, esercizi: [], ultima_volta: stats.ultima_volta || null, prossima_volta: stats.prossima_volta || null, volte: stats.volte || 0 });
+      const cardio = row.tipo_giorno === 'cardio' ? cardioOf.get(row.cardio_templateid) || null : null;
+      group.giorni.set(row.schedaid, { schedaid: row.schedaid, nome: dayName, note: row.notegenerali || '', data: row.datainizio, esercizi: [], ultima_volta: stats.ultima_volta || null, prossima_volta: stats.prossima_volta || null, volte: stats.volte || 0, tipo: cardio ? 'cardio' : 'forza', cardio });
     }
     if (row.nomeesercizio && !group.giorni.get(row.schedaid).esercizi.some((exercise) => exercise.esercizioid === row.esercizioid)) {
       group.giorni.get(row.schedaid).esercizi.push({
@@ -470,6 +539,27 @@ async function insertSheetExercise(sql, schedaId, exercise, position) {
       VALUES (${schedaId}, ${String(exercise.nome).trim()}, ${Number(exercise.serie) || null}, ${exercise.ripetizioni || null},
               ${exercise.descrizione || null}, ${exercise.recupero || null}, ${exercise.note || null}, ${exercise.videoUrl || null})
     `;
+  }
+}
+
+// Tipo dei giorni della scheda (forza / cardio) in una query. days: [{ schedaid, tipo, cardioTemplateId }].
+// L'allenamento cardio deve essere un endurance del coach, altrimenti il giorno resta di forza.
+async function saveDayTypes(sql, coachId, days) {
+  const list = days.filter((day) => day.schedaid).map((day) => ({
+    id: Number(day.schedaid), tipo: day.tipo === 'cardio' && Number(day.cardioTemplateId) ? 'cardio' : 'forza',
+    tpl: day.tipo === 'cardio' ? Number(day.cardioTemplateId) || null : null,
+  }));
+  if (!list.length) return;
+  try {
+    await sql`
+      UPDATE schedeallenamento s SET tipo_giorno = CASE WHEN x.tipo = 'cardio' AND t.templateid IS NOT NULL THEN 'cardio' ELSE 'forza' END,
+        cardio_templateid = CASE WHEN x.tipo = 'cardio' THEN t.templateid ELSE NULL END
+      FROM jsonb_to_recordset(${JSON.stringify(list)}::jsonb) AS x(id int, tipo text, tpl int)
+      LEFT JOIN workouttemplates t ON t.templateid = x.tpl AND t.ptuserid = ${coachId} AND t.tipo = 'endurance'
+      WHERE s.schedaid = x.id
+    `;
+  } catch (error) {
+    if (!/tipo_giorno|cardio_templateid/.test(String(error?.message))) throw error;
   }
 }
 
@@ -598,11 +688,22 @@ app.put('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
   if (toDelete.length) await sql`DELETE FROM esercizischeda WHERE esercizioid = ANY(${toDelete})`;
   await insertSheetExercisesBulk(sql, toInsert);
 
+  // tipo dei giorni (forza / cardio) e allenamento cardio scelto
+  await saveDayTypes(sql, user.userId, rows.map((row) => {
+    const day = giorni.find((item) => Number(item.schedaid) === row.schedaid);
+    return day && day.tipo !== undefined ? { schedaid: row.schedaid, tipo: day.tipo, cardioTemplateId: day.cardioTemplateId } : { schedaid: null };
+  }));
   // Allenamenti futuri non svolti: titolo e note aggiornati, esercizi ricopiati dalla scheda (nel nuovo ordine)
   const future = await sql`
-    SELECT w.workout_id, w.schedaid FROM calendar_workouts w
+    SELECT w.workout_id, w.schedaid, w.endurance_session_id FROM calendar_workouts w
     WHERE w.schedaid = ANY(${ids}) AND w.stato <> 'completato' AND w.data > ${today}
   `;
+  // i cardio futuri si rifanno dall'allenamento attuale del giorno (o tornano di forza): via la vecchia sessione
+  const oldSessions = future.map((workout) => workout.endurance_session_id).filter(Boolean);
+  if (oldSessions.length) {
+    await sql`UPDATE calendar_workouts SET endurance_session_id = NULL, tipo = 'forza', sport = NULL WHERE workout_id = ANY(${future.map((workout) => workout.workout_id)}) AND endurance_session_id IS NOT NULL`;
+    await sql`DELETE FROM endurance_sessions WHERE session_id = ANY(${oldSessions})`;
+  }
   const updatedRows = await sql`SELECT schedaid, nomescheda, notegenerali FROM schedeallenamento WHERE schedaid = ANY(${ids})`;
   const byId = new Map(updatedRows.map((row) => [row.schedaid, row]));
   const futureIds = future.map((workout) => workout.workout_id);
@@ -614,7 +715,7 @@ app.put('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
     `;
     await sql`DELETE FROM calendar_workout_exercises WHERE workout_id = ANY(${futureIds})`;
     // esercizi cambiati: la durata stimata si ricalcola alla sync qui sotto
-    await sql`UPDATE calendar_workouts SET durata_minuti = NULL, durata_secondi = NULL WHERE workout_id = ANY(${futureIds}) AND tipo = 'forza'`;
+    await sql`UPDATE calendar_workouts SET durata_minuti = NULL, durata_secondi = NULL, rpe_pianificato = NULL WHERE workout_id = ANY(${futureIds}) AND tipo = 'forza'`;
   }
 
   // Scadenza anticipata: tolti gli allenamenti in programma dopo la nuova data
@@ -683,6 +784,7 @@ app.put('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
       created.push(inserted);
     }
     await insertSheetExercisesBulk(sql, exercisesToAdd);
+    await saveDayTypes(sql, user.userId, created.map((row, index) => ({ schedaid: row.schedaid, tipo: addedDays[index]?.tipo, cardioTemplateId: addedDays[index]?.cardioTemplateId })));
     newDays = created.length;
     const createdIds = created.map((row) => row.schedaid);
     if (isAutoSheet) {
@@ -757,9 +859,10 @@ app.post('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
       newExercises.push(sheetExerciseRow(sheetRow.schedaid, exercise, position));
       position += 1;
     }
-    created.push(sheetRow);
+    created.push(Object.defineProperty(sheetRow, '_day', { value: day, enumerable: false }));
   }
   await insertSheetExercisesBulk(sql, newExercises); // tutti gli esercizi di tutti i giorni in una query
+  await saveDayTypes(sql, user.userId, created.map((row) => ({ schedaid: row.schedaid, tipo: row._day?.tipo, cardioTemplateId: row._day?.cardioTemplateId })));
 
   let occurrences = 0;
   if (auto && created.length) {
