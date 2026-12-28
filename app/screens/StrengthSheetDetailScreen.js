@@ -109,12 +109,16 @@ export default function StrengthSheetDetailScreen({ route, navigation }) {
               )}
             </Pressable>
           ))}
-          {day.tipo === 'cardio' && day.cardio ? (
+          {(day.tipo === 'cardio' || day.tipo === 'funzionale') && day.cardio ? (
             <View style={styles.cardioBox}>
-              <Ionicons name="pulse" size={20} color={sportInfo(day.cardio.sport)?.color || colors.primary} />
+              <Ionicons name={day.tipo === 'funzionale' ? 'flash' : 'pulse'} size={20} color={day.tipo === 'funzionale' ? colors.primary : sportInfo(day.cardio.sport)?.color || colors.primary} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.cardioName}>{day.cardio.nome}</Text>
-                <Text style={styles.cardioMeta}>Cardio · {sportInfo(day.cardio.sport)?.label || day.cardio.sport}{day.cardio.durata_minuti ? ` · ${day.cardio.durata_minuti} min` : ''} · fasi e zone nell'allenamento del calendario</Text>
+                <Text style={styles.cardioMeta}>
+                  {day.tipo === 'funzionale'
+                    ? `Funzionale${day.cardio.durata_minuti ? ` · ${day.cardio.durata_minuti} min` : ''} · blocchi ed esercizi nell'allenamento del calendario`
+                    : `Cardio · ${sportInfo(day.cardio.sport)?.label || day.cardio.sport}${day.cardio.durata_minuti ? ` · ${day.cardio.durata_minuti} min` : ''} · fasi e zone nell'allenamento del calendario`}
+                </Text>
               </View>
             </View>
           ) : !day.esercizi.length && <Text style={typography.caption}>Nessun esercizio associato.</Text>}

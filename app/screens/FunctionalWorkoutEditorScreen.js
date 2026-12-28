@@ -48,7 +48,8 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
   const { targetUserId } = useAthlete();
   const workoutId = route.params?.workoutId || null;
   const libraryTemplateId = route.params?.libraryTemplateId || null;
-  const planOnly = !!route.params?.planOnly; // versione usata solo in un piano: non compare nella libreria
+  const planOnly = !!route.params?.planOnly; // versione usata solo in un piano (o in una scheda): non compare nella libreria
+  const ownerLabel = route.params?.ownerLabel === 'scheda' ? 'scheda' : 'piano';
   const libraryMode = !!route.params?.libraryMode || !!libraryTemplateId;
   const [date, setDate] = useState(route.params?.date || new Date().toISOString().slice(0, 10));
   const [title, setTitle] = useState('');
@@ -355,7 +356,7 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={typography.h1}>{workoutId ? 'Modifica funzionale' : libraryTemplateId ? 'Modifica allenamento funzionale' : libraryMode ? 'Nuovo funzionale in libreria' : 'Nuovo allenamento funzionale'}</Text>
-      {libraryMode ? <Text style={[styles.loadHint, { color: colors.primary, fontWeight: '600' }]}>{planOnly ? 'Versione solo del piano: le modifiche valgono qui e non finiscono nella libreria.' : 'Allenamento standard: lo salvi in libreria e poi lo assegni a uno o più atleti.'}</Text>
+      {libraryMode ? <Text style={[styles.loadHint, { color: colors.primary, fontWeight: '600' }]}>{planOnly ? `Versione solo ${ownerLabel === 'scheda' ? 'della scheda' : 'del piano'}: le modifiche valgono qui e non finiscono nella libreria.` : 'Allenamento standard: lo salvi in libreria e poi lo assegni a uno o più atleti.'}</Text>
         : <><Text style={styles.label}>Data</Text><DateField value={date} onChange={setDate} /></>}
       <Text style={styles.label}>Titolo</Text><TextInput value={title} onChangeText={setTitle} style={styles.input} accessibilityLabel="Titolo" />
       <Text style={styles.label}>Durata totale</Text>
@@ -391,7 +392,7 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
       <View style={styles.actions}>
         <Pressable style={styles.cancel} onPress={() => navigation.goBack()} disabled={saving}><Text>Annulla</Text></Pressable>
         <Pressable style={styles.save} onPress={save} disabled={saving}>
-          {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{planOnly ? 'Salva nel piano' : libraryMode ? 'Salva in libreria' : workoutId ? 'Salva modifiche' : 'Salva allenamento'}</Text>}
+          {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{planOnly ? `Salva ${ownerLabel === 'scheda' ? 'nella scheda' : 'nel piano'}` : libraryMode ? 'Salva in libreria' : workoutId ? 'Salva modifiche' : 'Salva allenamento'}</Text>}
         </Pressable>
       </View>
     </ScrollView>

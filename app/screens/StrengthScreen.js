@@ -92,11 +92,11 @@ export default function StrengthScreen({ navigation }) {
           <Pressable style={{ flex: 1 }} onPress={() => openSheet(sheet)}>
             <Text style={styles.dayName}>{day.nome}</Text>
             <Text style={styles.dayMeta} numberOfLines={2}>
-              {day.tipo === 'cardio' && day.cardio ? `Cardio${day.cardio.durata_minuti ? ` · ${day.cardio.durata_minuti} min` : ''}` : `${day.esercizi.length} esercizi`}
+              {(day.tipo === 'cardio' || day.tipo === 'funzionale') && day.cardio ? `${day.tipo === 'funzionale' ? 'Funzionale' : 'Cardio'}${day.cardio.durata_minuti ? ` · ${day.cardio.durata_minuti} min` : ''}` : `${day.esercizi.length} esercizi`}
               {day.ultima_volta ? ` · fatto il ${fmtShort(day.ultima_volta)}` : ' · non ancora fatto'}
               {day.prossima_volta ? ` · prossimo ${fmtShort(day.prossima_volta)}` : ''}
             </Text>
-            {day.tipo === 'cardio' && day.cardio ? <Text style={styles.dayExercises} numberOfLines={1}>{day.cardio.nome}</Text>
+            {(day.tipo === 'cardio' || day.tipo === 'funzionale') && day.cardio ? <Text style={styles.dayExercises} numberOfLines={1}>{day.cardio.nome}</Text>
               : !!day.esercizi.length && <Text style={styles.dayExercises} numberOfLines={1}>{day.esercizi.map((exercise) => exercise.nome).join(' · ')}</Text>}
           </Pressable>
           {!isCoach && (
