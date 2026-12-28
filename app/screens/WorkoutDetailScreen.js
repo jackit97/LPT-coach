@@ -331,14 +331,29 @@ export default function WorkoutDetailScreen({ route, navigation }) {
     }
   };
 
+  // durata scritta come minuti ("45") o minuti e secondi ("24.05", "24:05", "24'05\"", "24,05") -> minuti interi
+  const durationMinutes = (value) => {
+    const text = String(value || '').trim();
+    if (!text) return null;
+    const parts = text.match(/^(\d{1,4})\s*(?:[.,:']\s*(\d{1,2})\s*["”]?)?\s*$/);
+    if (!parts) return NaN;
+    const minutes = Number(parts[1]) + (parts[2] ? Number(parts[2]) / 60 : 0);
+    return Math.max(0, Math.round(minutes));
+  };
+
   const submitFeedback = async (completato) => {
+    const minutes = durationMinutes(durataEffettiva);
+    if (Number.isNaN(minutes)) {
+      Alert.alert('Durata non valida', 'Scrivi i minuti (es. 45) oppure minuti e secondi (es. 24:05).');
+      return;
+    }
     setSaving(true);
     try {
       await api.post(`/calendar/${workoutId}/feedback`, {
         completato,
         rpe: rpe ? Number(rpe) : null,
         sensazione: sensazione || null,
-        durataEffettivaMinuti: durataEffettiva ? Number(durataEffettiva) : null,
+        durataEffettivaMinuti: minutes,
         note: note || null,
       });
       await load();
@@ -346,7 +361,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
       if (completato && strength) askSendReport();
       else Alert.alert('Fatto', 'Feedback salvato');
     } catch (e) {
-      Alert.alert('Errore', 'Impossibile salvare il feedback');
+      Alert.alert('Errore', e?.response?.data?.message || 'Impossibile salvare il feedback');
     } finally {
       setSaving(false);
     }
@@ -1091,8 +1106,8 @@ export default function WorkoutDetailScreen({ route, navigation }) {
           <Text style={styles.fieldLabel}>Fatica percepita (RPE 1-10)</Text>
           <RpeSelector value={rpe} onChange={setRpe} />
 
-          <Text style={styles.fieldLabel}>Durata effettiva (minuti)</Text>
-          <TextInput value={durataEffettiva} onChangeText={setDurataEffettiva} keyboardType="numeric" style={styles.input} placeholder="Minuti" />
+          <Text style={styles.fieldLabel}>Durata effettiva (minuti, oppure minuti:secondi)</Text>
+          <TextInput value={durataEffettiva} onChangeText={setDurataEffettiva} keyboardType="numbers-and-punctuation" style={styles.input} accessibilityLabel="Durata effettiva" />
 
           <Text style={styles.fieldLabel}>Note</Text>
           <TextInput value={note} onChangeText={setNote} style={[styles.input, styles.textArea]} multiline placeholder="Note" />

@@ -1751,7 +1751,15 @@ app.post('/:id/feedback', async (c) => {
   const user = c.get('user');
   const sql = db(c.env);
   const id = Number(c.req.param('id'));
-  const { completato, rpe, sensazione, durataEffettivaMinuti, note } = await c.req.json();
+  const body = await c.req.json().catch(() => ({}));
+  const { completato, sensazione, note } = body;
+  // numeri interi validi o null: un valore come 24.05 non deve far fallire il salvataggio
+  const wholeNumber = (value, max) => {
+    const n = Math.round(Number(value));
+    return Number.isFinite(n) && n > 0 ? Math.min(n, max) : null;
+  };
+  const rpe = wholeNumber(body.rpe, 10);
+  const durataEffettivaMinuti = wholeNumber(body.durataEffettivaMinuti, 24 * 60);
 
   const workoutRows = await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${id}`;
   const workout = workoutRows[0];
