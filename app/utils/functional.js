@@ -4,6 +4,8 @@
 //   emom:     ogni X secondi (di solito 1 minuto) si fa l'esercizio successivo, per M minuti in tutto
 //   amrap:    piu' giri possibili della sequenza in M minuti
 //   fortime:  N giri il prima possibile, con un tempo limite (cap) facoltativo
+//   scala:    scala crescente: al giro 1 il primo esercizio, a ogni giro se ne aggiunge uno (giri = numero di esercizi),
+//             il prima possibile con un cap facoltativo
 //   intervalli ("HIIT" nell'app): ogni esercizio per X secondi di lavoro e Y di pausa, N giri
 // Gli esercizi vengono anche "appiattiti" nella tabella esercizi (statistiche, compatibilita'), con serie = giri del blocco.
 // Gruppi ripetuti: blocchi consecutivi con lo stesso gruppo { id, giri, recupero } si ripetono insieme,
@@ -17,6 +19,7 @@ export const BLOCK_TYPES = [
   { key: 'amrap', label: 'AMRAP', short: 'AMRAP', hint: 'Più giri possibili della sequenza nel tempo indicato.' },
   { key: 'fortime', label: 'For Time', short: 'For Time', hint: 'I giri indicati il più velocemente possibile, entro il tempo limite.' },
   { key: 'intervalli', label: 'HIIT', short: 'HIIT', hint: 'Ogni esercizio a tempo: lavoro e pausa fissi (es. 30" + 10"), per i giri indicati.' },
+  { key: 'scala', label: 'Scala', short: 'Scala crescente', hint: 'Al primo giro solo il primo esercizio, a ogni giro se ne aggiunge uno, finché si fa tutta la lista: tanti giri quanti esercizi, il più veloce possibile.' },
 ];
 export const UNITS = ['ripetizioni', 'metri', 'minuti', 'calorie'];
 const SUFFIX = { metri: 'm', minuti: 'min', calorie: 'kcal' };
@@ -40,7 +43,7 @@ export function normalizeBlocks(input) {
       giri: tipo === 'circuito' || tipo === 'fortime' || tipo === 'intervalli' ? int(block?.giri, 1, 50, 1) : 1,
       minuti: tipo === 'emom' || tipo === 'amrap' ? int(block?.minuti, 1, 120, tipo === 'emom' ? 10 : 12) : null,
       ogni: tipo === 'emom' ? int(block?.ogni, 10, 600, 60) : null,
-      cap: tipo === 'fortime' ? int(block?.cap, 1, 180, null) : null,
+      cap: tipo === 'fortime' || tipo === 'scala' ? int(block?.cap, 1, 180, null) : null,
       recupero: int(block?.recupero, 0, 1800, 0),
       // intervalli: secondi di lavoro per esercizio e di pausa tra un esercizio e l'altro
       lavoro: tipo === 'intervalli' ? int(block?.lavoro, 5, 600, 30) : null,
@@ -104,7 +107,8 @@ export function parseBlocks(json) {
 export function flattenBlocks(blocks) {
   return blocks.flatMap((block) => block.esercizi.map((exercise) => ({
     nome: exercise.nome,
-    serie: (block.giri || 1) * groupRounds(block),
+    // scala crescente: l'esercizio k si fa in tutti i giri dal k-esimo in poi
+    serie: (block.tipo === 'scala' ? block.esercizi.length - block.esercizi.indexOf(exercise) : (block.giri || 1)) * groupRounds(block),
     ripetizioni: exercise.unit === 'ripetizioni' ? exercise.amount || null : null,
     carico: SUFFIX[exercise.unit] && exercise.amount ? `${exercise.amount} ${SUFFIX[exercise.unit]}` : null,
     note: exercise.note || null,
@@ -145,6 +149,10 @@ export function blockTitle(block) {
   if (block.tipo === 'amrap') return `${label} ${block.minuti}'`;
   if (block.tipo === 'fortime') return `${label}${block.giri > 1 ? ` · ${block.giri} giri` : ''}${block.cap ? ` · cap ${block.cap}'` : ''}`;
   if (block.tipo === 'intervalli') return `${label} · ${block.giri} ${block.giri === 1 ? 'giro' : 'giri'} · ${fmtSeconds(block.lavoro || 30)} lavoro / ${block.pausa ? fmtSeconds(block.pausa) : '0"'} pausa`;
+  if (block.tipo === 'scala') {
+    const rounds = (block.esercizi || []).length;
+    return `${label}${rounds ? ` · ${rounds} ${rounds === 1 ? 'giro' : 'giri'}` : ''}${block.cap ? ` · cap ${block.cap}'` : ''}`;
+  }
   return block.giri > 1 ? `${label} · ${block.giri} giri` : `${label} · 1 giro`;
 }
 
@@ -154,6 +162,14 @@ export const amountText = (exercise) => (exercise?.amount ? `${exercise.amount} 
 export const exerciseText = (exercise) => {
   const amount = exercise.amount ? `${exercise.amount}${exercise.unit === 'ripetizioni' ? '' : ` ${SUFFIX[exercise.unit]}`}` : '';
   return [amount, exercise.nome].filter(Boolean).join(' ');
+};
+
+// scala crescente: "dal giro 3 · 3 volte su 11" per l'esercizio di indice 2
+export const ladderText = (block, index) => {
+  const n = (block?.esercizi || []).length;
+  if (block?.tipo !== 'scala' || !n) return '';
+  const times = n - index;
+  return `${index === 0 ? 'da subito' : `dal giro ${index + 1}`} · ${times} ${times === 1 ? 'volta' : 'volte'}`;
 };
 
 export const restText = (seconds) => (seconds ? `Recupero ${fmtSeconds(seconds)}` : '');
@@ -168,7 +184,11 @@ export function intervalSeconds(block) {
 function blockMinutes(block) {
   let minutes;
   if (block.tipo === 'emom' || block.tipo === 'amrap') minutes = block.minuti || 0;
-  else if (block.tipo === 'fortime' && block.cap) minutes = block.cap;
+  else if ((block.tipo === 'fortime' || block.tipo === 'scala') && block.cap) minutes = block.cap;
+  else if (block.tipo === 'scala' && block.esercizi.length) {
+    const n = block.esercizi.length;
+    minutes = block.esercizi.reduce((sum, exercise, index) => sum + (n - index) * functionalExerciseSeconds(exercise), 0) / 60;
+  }
   else if (block.tipo === 'intervalli') minutes = intervalSeconds(block) / 60;
   // circuito / For Time senza limite: stima da ripetizioni, metri, calorie e minuti degli esercizi
   else if (block.esercizi.length) minutes = ((block.giri || 1) * block.esercizi.reduce((sum, exercise) => sum + functionalExerciseSeconds(exercise), 0)) / 60;

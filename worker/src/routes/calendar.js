@@ -10,7 +10,7 @@ import { executionsFor, reportFor } from './reports.js';
 import { buildStrengthAnalysis, nameKey } from '../lib/strengthAnalysis.js';
 import { rescheduleOnGarmin } from '../lib/garminSync.js';
 import { normalizeBlocks, flattenBlocks } from '../lib/functional.js';
-import { mergeCandidates, mergeIntoPlanned } from '../lib/mergeActivity.js';
+import { mergeCandidates, mergeIntoPlanned, unlinkFromPlanned } from '../lib/mergeActivity.js';
 
 // Superserie: lettera del gruppo (A, B, ...) condivisa dagli esercizi da eseguire di seguito
 // serie di riscaldamento in piu' (per Garmin): vero solo se impostato esplicitamente
@@ -1542,6 +1542,18 @@ app.post('/:id{[0-9]+}/associa', async (c) => {
   const result = await mergeIntoPlanned(sql, id, Number(body.plannedId), { manual: true });
   if (result.error) return c.json({ message: result.error }, result.status);
   return c.json(result.workout);
+});
+
+// POST /calendar/:id/scollega — l'attivita' dell'orologio unita a questo allenamento programmato torna separata
+// (atleta o coach): il programmato torna da fare, l'attivita' diventa un allenamento svolto a se'
+app.post('/:id{[0-9]+}/scollega', async (c) => {
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const loaded = await loadActivityForMerge(c, sql, id);
+  if (loaded.error) return c.json({ message: loaded.error }, loaded.status);
+  const result = await unlinkFromPlanned(sql, id);
+  if (result.error) return c.json({ message: result.error }, result.status);
+  return c.json({ plannedId: id, activityId: result.activity.workout_id });
 });
 
 // PUT /calendar/:id/sposta { data } — sposta un allenamento non ancora svolto a un altro giorno.

@@ -71,7 +71,7 @@ import ActivityCharts, { ZoneBars, LapsTable, fmtClock } from '../components/Act
 import StrengthAnalysis, { WatchSetsTable } from '../components/StrengthAnalysis';
 import ChatThread from '../components/ChatThread';
 import DateField from '../components/DateField';
-import { parseBlocks, blockTitle, amountText, restText, blockSegments, groupTitle } from '../utils/functional';
+import { parseBlocks, blockTitle, amountText, restText, blockSegments, groupTitle, ladderText } from '../utils/functional';
 import TypeIcon from '../components/TypeIcon';
 
 const SENSAZIONI = ['ottimo', 'buono', 'normale', 'difficile', 'pessimo'];
@@ -308,6 +308,25 @@ export default function WorkoutDetailScreen({ route, navigation }) {
       Alert.alert('Errore', e?.response?.data?.message || 'Associazione non riuscita');
     } finally {
       setMerging(false);
+    }
+  };
+
+  // Scollega l'attivita' dell'orologio unita a questo allenamento programmato (conferma dentro la pagina:
+  // nella PWA installata le finestre di conferma del browser non funzionano)
+  const [unlinkAsk, setUnlinkAsk] = useState(false);
+  const [unlinking, setUnlinking] = useState(false);
+  const [unlinkDone, setUnlinkDone] = useState(null); // id dell'attivita' separata
+  const unlinkActivity = async () => {
+    setUnlinking(true);
+    try {
+      const { data } = await api.post(`/calendar/${workoutId}/scollega`);
+      setUnlinkAsk(false);
+      setUnlinkDone(data?.activityId || null);
+      await load();
+    } catch (e) {
+      Alert.alert('Errore', e?.response?.data?.message || 'Impossibile scollegare l\'attività');
+    } finally {
+      setUnlinking(false);
     }
   };
 
@@ -558,8 +577,42 @@ export default function WorkoutDetailScreen({ route, navigation }) {
             </View>
           )}
         </View>
+        {/* attivita' unita a un allenamento programmato: si puo' separare se non corrispondono */}
+        {!importedOnly && (
+          unlinkAsk ? (
+            <View style={styles.unlinkBox}>
+              <Text style={styles.unlinkText}>
+                L'attività {workout.external_provider === 'strava' ? 'Strava' : workout.external_provider === 'garmin' ? 'Garmin' : 'importata'} diventa un allenamento svolto a sé, con i suoi dati e il tracciato.
+                Questo allenamento torna da fare; note e RPE scritti restano qui.
+              </Text>
+              <View style={styles.unlinkRow}>
+                <Pressable style={styles.unlinkCancel} onPress={() => setUnlinkAsk(false)} disabled={unlinking}><Text style={styles.unlinkCancelText}>Annulla</Text></Pressable>
+                <Pressable style={styles.unlinkConfirm} onPress={unlinkActivity} disabled={unlinking}>
+                  {unlinking ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.unlinkConfirmText}>Sì, scollega</Text>}
+                </Pressable>
+              </View>
+            </View>
+          ) : (
+            <Pressable style={styles.unlinkLink} onPress={() => setUnlinkAsk(true)} accessibilityLabel="Scollega l'attività da questo allenamento">
+              <Ionicons name="unlink-outline" size={16} color={colors.textMuted} />
+              <Text style={styles.unlinkLinkText}>Non è questo allenamento? Scollega l'attività</Text>
+            </Pressable>
+          )
+        )}
       </View>
     )
+  );
+  // dopo lo scollegamento: avviso con il collegamento all'attivita' separata
+  const unlinkedBanner = !!unlinkDone && !workout.external_provider && (
+    <View style={styles.unlinkBox}>
+      <Text style={styles.unlinkText}>Attività scollegata: ora è un allenamento svolto a sé nello stesso giorno del calendario.</Text>
+      <View style={styles.unlinkRow}>
+        <Pressable style={styles.unlinkCancel} onPress={() => setUnlinkDone(null)}><Text style={styles.unlinkCancelText}>Ok</Text></Pressable>
+        <Pressable style={styles.unlinkConfirm} onPress={() => navigation.push('WorkoutDetail', { ...(route.params || {}), workoutId: unlinkDone })}>
+          <Text style={styles.unlinkConfirmText}>Apri l'attività</Text>
+        </Pressable>
+      </View>
+    </View>
   );
 
   const exercisesBlock = (
@@ -607,7 +660,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
               const renderBlock = ({ block, index: blockIndex }) => {
                 const rows = workout.esercizi.slice(offset, offset + block.esercizi.length);
                 offset += block.esercizi.length;
-                const hint = { circuito: 'esercizi in sequenza', emom: block.esercizi.length > 1 ? 'un esercizio per intervallo, a rotazione' : 'all\'inizio di ogni intervallo', amrap: 'più giri possibili', fortime: 'il più veloce possibile' }[block.tipo];
+                const hint = { circuito: 'esercizi in sequenza', emom: block.esercizi.length > 1 ? 'un esercizio per intervallo, a rotazione' : 'all\'inizio di ogni intervallo', amrap: 'più giri possibili', fortime: 'il più veloce possibile', scala: 'a ogni giro si aggiunge un esercizio' }[block.tipo];
                 return (
                   <View key={blockIndex} style={styles.fBlock}>
                     <View style={styles.circuitBox}>
@@ -616,7 +669,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
                       {!!hint && <Text style={styles.circuitHint}>{hint}</Text>}
                     </View>
                     {!!block.nome && <Text style={styles.fBlockName}>{block.nome}</Text>}
-                    {rows.map((ex, index) => renderExercise({ ...ex, carico: null, ripetizioni: null, _fText: amountText(block.esercizi[index] || {}) }, index, null))}
+                    {rows.map((ex, index) => renderExercise({ ...ex, carico: null, ripetizioni: null, _fText: [amountText(block.esercizi[index] || {}), ladderText(block, index)].filter(Boolean).join(' · ') }, index, null))}
                     {!!block.recupero && <Text style={styles.fRest}>⏸ {restText(block.recupero)}</Text>}
                   </View>
                 );
@@ -710,6 +763,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
       </View>
 
       {!appFirst && activityBanner}
+      {unlinkedBanner}
 
       {appFirst && (
         <>
@@ -1128,6 +1182,15 @@ export default function WorkoutDetailScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  unlinkLink: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: spacing.sm, alignSelf: 'flex-start', paddingVertical: 4 },
+  unlinkLinkText: { fontSize: 13, color: colors.textMuted, textDecorationLine: 'underline' },
+  unlinkBox: { marginTop: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: spacing.sm },
+  unlinkText: { fontSize: 13, color: colors.text, lineHeight: 19 },
+  unlinkRow: { flexDirection: 'row', gap: spacing.sm },
+  unlinkCancel: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  unlinkCancelText: { fontWeight: '700', color: colors.text },
+  unlinkConfirm: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: radius.md, backgroundColor: colors.primary },
+  unlinkConfirmText: { fontWeight: '800', color: '#fff' },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.lg, marginBottom: spacing.xs, paddingBottom: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.border },
   sectionHeadingIcon: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.primary + '1A', alignItems: 'center', justifyContent: 'center' },
   sectionHeadingTitle: { fontSize: 15, fontWeight: '800', color: colors.text, textTransform: 'uppercase', letterSpacing: 0.4 },

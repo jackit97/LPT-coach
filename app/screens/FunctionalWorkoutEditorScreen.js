@@ -211,7 +211,7 @@ export default function FunctionalWorkoutEditorScreen({ route, navigation }) {
               <ValuePicker value={String(block.minuti || '')} field="repeats" label="Minuti totali" onChange={(value) => updateBlock(bi, { minuti: Math.max(1, Number(value) || 1) })} />
             </View>
           )}
-          {block.tipo === 'fortime' && (
+          {(block.tipo === 'fortime' || block.tipo === 'scala') && (
             <View style={styles.param}>
               <Text style={styles.label}>Tempo limite (min)</Text>
               <ValuePicker value={block.cap ? String(block.cap) : ''} field="repeats" label="Tempo limite in minuti" onChange={(value) => updateBlock(bi, { cap: Number(value) || null })} />

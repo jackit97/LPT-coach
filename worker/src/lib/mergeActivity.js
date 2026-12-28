@@ -126,3 +126,69 @@ export async function mergeIntoPlanned(sql, activityId, plannedId, { manual = fa
   await sql`DELETE FROM calendar_workouts WHERE workout_id = ${activityId}`;
   return { workout: (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${plannedId}`)[0] };
 }
+
+// Scollega l'attivita' (Garmin, Strava, file) da un allenamento programmato a cui era stata unita
+// (in automatico dalla sincronizzazione o a mano con "Associa"): l'attivita' torna un allenamento svolto a se',
+// con tracciato e dati dell'orologio, e il programmato torna "da fare" con le sue note.
+export async function unlinkFromPlanned(sql, plannedId) {
+  const planned = (await sql`SELECT * FROM calendar_workouts WHERE workout_id = ${plannedId}`)[0];
+  if (!planned) return { error: 'Allenamento non trovato', status: 404 };
+  if (!planned.external_provider) return { error: 'Questo allenamento non ha un\'attività collegata', status: 400 };
+  const hasExercises = (await sql`SELECT 1 FROM calendar_workout_exercises WHERE workout_id = ${plannedId} LIMIT 1`).length > 0;
+  const plannedBehind = planned.endurance_session_id || planned.schedaid || planned.plan_assignment_id || planned.funzionale_json
+    || (planned.rpe_pianificato !== null && planned.rpe_pianificato !== undefined) || hasExercises;
+  if (!plannedBehind) return { error: 'Questa è un\'attività importata, non collegata a un allenamento programmato', status: 400 };
+
+  const feedback = (await sql`SELECT * FROM workout_feedback WHERE workout_id = ${plannedId} AND utenteid = ${planned.utenteid}`)[0];
+  const minutes = Number(feedback?.durata_effettiva_minuti) || null;
+  const tipo = planned.tipo === 'endurance' ? 'endurance' : planned.tipo === 'forza' ? 'forza' : 'funzionale';
+  const title = String(planned.external_name || (planned.external_provider === 'strava' ? 'Attività Strava' : planned.external_provider === 'garmin' ? 'Attività Garmin' : 'Attività importata')).slice(0, 255);
+  const source = { strava: 'Strava', garmin: 'Garmin', file: 'file' }[planned.external_provider] || planned.external_provider;
+
+  // il programmato libera l'attivita' (indice unico atleta/origine/id) e torna da fare
+  await sql`
+    UPDATE calendar_workouts SET external_provider = NULL, external_id = NULL, distance_km = NULL, avg_hr = NULL, elev_gain_m = NULL,
+      stato = 'pianificato', updated_at = NOW()
+    WHERE workout_id = ${plannedId}
+  `;
+  try {
+    await sql`UPDATE calendar_workouts SET external_name = NULL, descrizione_attivita = NULL WHERE workout_id = ${plannedId}`;
+  } catch { /* colonne assenti */ }
+
+  let activity;
+  try {
+    activity = (await sql`
+      INSERT INTO calendar_workouts (utenteid, coach_userid, data, tipo, titolo, descrizione, durata_minuti, durata_secondi,
+        distance_km, avg_hr, elev_gain_m, sport, stato, external_id, external_provider)
+      VALUES (${planned.utenteid}, ${planned.coach_userid}, ${day(planned.data)}, ${tipo}, ${title}, ${`Attività da ${source}`},
+        ${minutes}, ${minutes ? minutes * 60 : null}, ${planned.distance_km}, ${planned.avg_hr}, ${planned.elev_gain_m},
+        ${planned.sport}, 'completato', ${planned.external_id}, ${planned.external_provider})
+      RETURNING *
+    `)[0];
+  } catch (error) {
+    // qualcosa e' andato storto: il programmato riprende l'attivita' com'era
+    await sql`
+      UPDATE calendar_workouts SET external_provider = ${planned.external_provider}, external_id = ${planned.external_id},
+        distance_km = ${planned.distance_km}, avg_hr = ${planned.avg_hr}, elev_gain_m = ${planned.elev_gain_m}, stato = ${planned.stato}
+      WHERE workout_id = ${plannedId}
+    `;
+    throw error;
+  }
+  try {
+    await sql`UPDATE calendar_workouts SET external_name = ${planned.external_name || null}, descrizione_attivita = ${planned.descrizione_attivita || null} WHERE workout_id = ${activity.workout_id}`;
+  } catch { /* colonne assenti */ }
+
+  // l'attivita' si porta via durata reale e tracciato; il programmato tiene note e RPE dell'atleta, non piu' "fatto"
+  await sql`
+    INSERT INTO workout_feedback (workout_id, utenteid, completato, durata_effettiva_minuti, updated_at)
+    VALUES (${activity.workout_id}, ${planned.utenteid}, 1, ${minutes}, NOW())
+    ON CONFLICT (workout_id, utenteid) DO NOTHING
+  `;
+  if (feedback) {
+    await sql`UPDATE workout_feedback SET completato = 0, durata_effettiva_minuti = NULL, updated_at = NOW() WHERE workout_id = ${plannedId} AND utenteid = ${planned.utenteid}`;
+  }
+  try {
+    await sql`UPDATE activity_streams SET workout_id = ${activity.workout_id} WHERE workout_id = ${plannedId}`;
+  } catch { /* tabella assente */ }
+  return { planned: { ...planned, stato: 'pianificato', external_provider: null }, activity };
+}

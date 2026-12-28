@@ -500,6 +500,15 @@ function buildBlocksWorkout(workout, blocks) {
       });
       if (block.giri > 1) out.push(repeatOf(block.giri, steps));
       else out.push(...steps());
+    } else if (block.tipo === 'scala') {
+      // scala crescente scritta per esteso: giro k = i primi k esercizi (Garmin: max 100 step, ci si ferma prima)
+      for (let round = 1; round <= rows.length; round += 1) {
+        if (order + round > 92) break;
+        rows.slice(0, round).forEach((row, index) => {
+          const step = exerciseStep(row);
+          out.push(index === 0 ? { ...step, description: cleanText(`${round === 1 ? `${title} · ` : ''}Giro ${round}/${rows.length} · ${step.description}`, 512) } : step);
+        });
+      }
     } else {
       const prefix = block.tipo === 'fortime' ? `${title} · ` : '';
       const steps = () => rows.map((row, index) => {
