@@ -77,12 +77,28 @@ import TypeIcon from '../components/TypeIcon';
 const SENSAZIONI = ['ottimo', 'buono', 'normale', 'difficile', 'pessimo'];
 const TRIMP_METHODS = { fc: 'dalla frequenza cardiaca media', fc_campioni: 'dal tempo reale in ogni zona FC', rpe: 'da RPE percepito', pianificato: 'dal pianificato sulla durata reale', stima: 'stimato' };
 
+// Passo / velocita' medi da secondi e metri: corsa (e altri) min/km, bici km/h, nuoto /100 m
+function paceText(seconds, meters, sport) {
+  const s = Number(seconds) || 0;
+  const m = Number(meters) || 0;
+  if (s <= 0 || m <= 0) return null;
+  if (sport === 'ciclismo') return `${((m / 1000) / (s / 3600)).toFixed(1).replace('.', ',')} km/h`;
+  const per = sport === 'nuoto' ? 100 : 1000;
+  const total = Math.round((s / m) * per);
+  if (!Number.isFinite(total) || total <= 0 || total > 99 * 60) return null;
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')} ${sport === 'nuoto' ? '/100 m' : '/km'}`;
+}
+const paceLabel = (sport) => (sport === 'ciclismo' ? 'Velocità media' : 'Passo medio');
+
 // Dettaglio carico (CoachPeaking): confronto tra allenamento assegnato ed eseguito.
-function LoadDetail({ load }) {
+function LoadDetail({ load, sport }) {
   if (!load) return null;
+  const plannedPace = paceText(load.secondi_pianificati, load.metri_pianificati, sport);
+  const donePace = paceText(load.secondi_eseguiti, load.metri_eseguiti, sport);
   const rows = [
     { label: 'Tempo', planned: load.secondi_pianificati ? formatHMS(load.secondi_pianificati) : '—', done: load.secondi_eseguiti ? formatHMS(load.secondi_eseguiti) : '—', pct: load.secondi_pianificati ? load.secondi_eseguiti / load.secondi_pianificati : null },
     { label: 'Distanza', planned: load.metri_pianificati ? formatKm(load.metri_pianificati, 2) : '—', done: load.metri_eseguiti ? formatKm(load.metri_eseguiti, 2) : '—', pct: load.metri_pianificati ? load.metri_eseguiti / load.metri_pianificati : null },
+    ...(plannedPace || donePace ? [{ label: paceLabel(sport), planned: plannedPace || '—', done: donePace || '—', pct: null }] : []),
     { label: 'TRIMP', planned: load.trimp_pianificato || '—', done: load.trimp_eseguito || '—', pct: load.trimp_pianificato ? load.trimp_eseguito / load.trimp_pianificato : null },
   ];
   return (
@@ -538,6 +554,33 @@ export default function WorkoutDetailScreen({ route, navigation }) {
   // allenamento fatto con l'orologio su una scheda dell'app: prima quello scritto nell'app, poi i dati dell'orologio
   const appFirst = !!workout.external_provider && workout.tipo !== 'endurance' && workout.esercizi?.length > 0;
   const watchSets = Array.isArray(workout.streams?.sets) ? workout.streams.sets : [];
+  // dati calcolati dall'attivita' anche quando l'orologio non li manda: passo medio da tempo e distanza
+  // (tempo preciso dai campioni se ci sono), potenza e velocita' max dai campioni
+  const watchStats = (() => {
+    if (!workout?.external_provider) return [];
+    const stats = [];
+    const samples = workout.streams || {};
+    const lastT = Array.isArray(samples.t) && samples.t.length ? Number(samples.t[samples.t.length - 1]) : 0;
+    const seconds = lastT
+      || (importedOnly || !workout.feedback?.durata_effettiva_minuti
+        ? Number(workout.durata_secondi) || (Number(workout.durata_minuti) || 0) * 60
+        : Number(workout.feedback.durata_effettiva_minuti) * 60);
+    const meters = Number(workout.distance_km) * 1000;
+    const pace = paceText(seconds, meters, workout.sport);
+    if (pace) stats.push({ label: paceLabel(workout.sport), value: pace });
+    const average = (list) => {
+      const values = (Array.isArray(list) ? list : []).map(Number).filter((value) => Number.isFinite(value) && value > 0);
+      return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+    };
+    const power = average(samples.pwr);
+    if (power) stats.push({ label: 'Potenza media', value: `${Math.round(power)} W` });
+    if (workout.sport === 'ciclismo' && meters > 0 && Array.isArray(samples.spd)) {
+      const top = Math.max(0, ...samples.spd.map(Number).filter(Number.isFinite));
+      if (top > 0) stats.push({ label: 'Velocità max', value: `${(top * 3.6).toFixed(1).replace('.', ',')} km/h` });
+    }
+    return stats;
+  })();
+
   const activityBanner = (
     ['strava', 'file', 'garmin'].includes(workout.external_provider) && (
       <View style={[styles.stravaBanner, workout.external_provider !== 'strava' && styles.fileBanner]}>
@@ -576,6 +619,12 @@ export default function WorkoutDetailScreen({ route, navigation }) {
               <Text style={styles.stravaMetricValue}>+{workout.elev_gain_m} m</Text>
             </View>
           )}
+          {watchStats.map((stat) => (
+            <View key={stat.label} style={styles.stravaMetricCard}>
+              <Text style={styles.stravaMetricLabel}>{stat.label}</Text>
+              <Text style={styles.stravaMetricValue}>{stat.value}</Text>
+            </View>
+          ))}
         </View>
         {/* attivita' unita a un allenamento programmato: si puo' separare se non corrispondono */}
         {!importedOnly && (
@@ -807,7 +856,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         </View>
       )}
 
-      {workout.tipo === 'endurance' && <LoadDetail load={workout.load} />}
+      {workout.tipo === 'endurance' && <LoadDetail load={workout.load} sport={workout.sport || workout.load?.sport} />}
 
       {!appFirst && workout.tipo !== 'endurance' && workout.tipo !== 'funzionale' && workout.stato === 'completato' && (
         <StrengthAnalysis analysis={workout.analisi_forza} onOpenExercise={openExerciseById} />
