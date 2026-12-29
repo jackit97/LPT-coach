@@ -206,7 +206,20 @@ function parseFit(bytes) {
       ? Math.round(Number(session.totalAscent)) : ascentFrom(elevations),
     calories: Number(session.totalCalories) || null,
     name: messages.workoutMesgs?.[0]?.wktName || null,
+    // risposte date all'orologio a fine allenamento (se l'atleta le ha date)
+    ...watchFeedback(session),
   };
+}
+
+// FIT session: workoutRpe = RPE 0-10 x 10, workoutFeel = 0-100 (Garmin: 0 molto debole ... 100 molto forte)
+const FEELINGS = [[88, 'ottimo'], [63, 'buono'], [38, 'normale'], [13, 'difficile'], [0, 'pessimo']];
+export function watchFeedback(session) {
+  const out = {};
+  const rpe = Number(session?.workoutRpe);
+  if (Number.isFinite(rpe) && rpe > 0 && rpe <= 100) out.watchRpe = Math.min(10, Math.max(1, Math.round(rpe / 10)));
+  const feel = Number(session?.workoutFeel);
+  if (Number.isFinite(feel) && feel >= 0 && feel <= 100) out.watchFeel = FEELINGS.find(([min]) => feel >= min)[1];
+  return out;
 }
 
 // --- XML (TCX/GPX): parser minimale a espressioni regolari, i Worker non hanno DOMParser ---

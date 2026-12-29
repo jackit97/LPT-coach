@@ -77,6 +77,16 @@ import TypeIcon from '../components/TypeIcon';
 const SENSAZIONI = ['ottimo', 'buono', 'normale', 'difficile', 'pessimo'];
 const TRIMP_METHODS = { fc: 'dalla frequenza cardiaca media', fc_campioni: 'dal tempo reale in ogni zona FC', rpe: 'da RPE percepito', pianificato: 'dal pianificato sulla durata reale', stima: 'stimato' };
 
+// record: distanza e tempo leggibili ("1 km", "Mezza maratona", "3:42", "1:32:10")
+const recordDistance = (m) => ({ 21097: 'Mezza maratona', 42195: 'Maratona' }[m] || (m >= 1000 ? `${String(m / 1000).replace('.', ',')} km` : `${m} m`));
+const recordClock = (seconds) => {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = total % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+};
+
 // Passo / velocita' medi da secondi e metri: corsa (e altri) min/km, bici km/h, nuoto /100 m
 function paceText(seconds, meters, sport) {
   const s = Number(seconds) || 0;
@@ -326,6 +336,19 @@ export default function WorkoutDetailScreen({ route, navigation }) {
       setMerging(false);
     }
   };
+
+  // Record personali battuti in questo allenamento (coppa in cima al dettaglio)
+  const [newRecords, setNewRecords] = useState([]);
+  const recordsFor = workout?.stato === 'completato' && workout?.external_provider && ['corsa', 'ciclismo', 'nuoto'].includes(workout?.sport)
+    ? workout.workout_id : null;
+  React.useEffect(() => {
+    if (!recordsFor) { setNewRecords([]); return undefined; }
+    let alive = true;
+    api.get(`/zones/records/workout/${recordsFor}`)
+      .then(({ data }) => alive && setNewRecords(Array.isArray(data?.records) ? data.records : []))
+      .catch(() => alive && setNewRecords([]));
+    return () => { alive = false; };
+  }, [recordsFor]);
 
   // Scollega l'attivita' dell'orologio unita a questo allenamento programmato (conferma dentro la pagina:
   // nella PWA installata le finestre di conferma del browser non funzionano)
@@ -811,6 +834,20 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         </Text>
       </View>
 
+      {newRecords.length > 0 && (
+        <View style={styles.recordBanner}>
+          <Text style={styles.recordCup}>🏆</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.recordTitle}>{newRecords.length === 1 ? 'Nuovo record personale!' : `${newRecords.length} nuovi record personali!`}</Text>
+            {newRecords.map((record) => (
+              <Text key={record.distanza} style={styles.recordLine}>
+                {recordDistance(record.distanza)} in <Text style={{ fontWeight: '800' }}>{recordClock(record.secondi)}</Text>
+                {' '}(prima {recordClock(record.precedente)}, −{recordClock(record.precedente - record.secondi)})
+              </Text>
+            ))}
+          </View>
+        </View>
+      )}
       {!appFirst && activityBanner}
       {unlinkedBanner}
 
@@ -1231,6 +1268,10 @@ export default function WorkoutDetailScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  recordBanner: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, marginBottom: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: '#FCD34D', backgroundColor: '#FFFBEB' },
+  recordCup: { fontSize: 34 },
+  recordTitle: { fontSize: 16, fontWeight: '800', color: '#92400E' },
+  recordLine: { fontSize: 14, color: '#78350F', marginTop: 2 },
   unlinkLink: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: spacing.sm, alignSelf: 'flex-start', paddingVertical: 4 },
   unlinkLinkText: { fontSize: 13, color: colors.textMuted, textDecorationLine: 'underline' },
   unlinkBox: { marginTop: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: spacing.sm },

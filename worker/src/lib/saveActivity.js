@@ -34,6 +34,19 @@ export function activityExternalId(activity) {
   return `${activity.sport || activity.tipo}-${new Date(Math.floor(activity.start.getTime() / 60000) * 60000).toISOString()}`;
 }
 
+// RPE e sensazione chieste dall'orologio a fine allenamento: riempiono il feedback se l'atleta non li ha gia' scritti
+async function saveWatchFeedback(sql, workoutId, utenteId, activity) {
+  if (!activity?.watchRpe && !activity?.watchFeel) return;
+  try {
+    await sql`
+      UPDATE workout_feedback SET rpe = COALESCE(rpe, ${activity.watchRpe || null}), sensazione = COALESCE(sensazione, ${activity.watchFeel || null}), updated_at = NOW()
+      WHERE workout_id = ${workoutId} AND utenteid = ${utenteId}
+    `;
+  } catch (error) {
+    console.error('Feedback dell\'orologio non salvato:', error?.message);
+  }
+}
+
 async function saveStreams(sql, workoutId, utenteId, activity) {
   if (!activity.streams) return;
   try {
@@ -114,6 +127,7 @@ async function updateExisting(sql, workoutId, utenteId, activity) {
     `;
   }
   await saveStreams(sql, workoutId, utenteId, activity);
+  await saveWatchFeedback(sql, workoutId, utenteId, activity);
   await syncActivityText(sql, workoutId, activity);
 }
 
@@ -183,6 +197,7 @@ export async function saveImportedActivity(sql, { utenteId, activity, provider =
           note = COALESCE(workout_feedback.note, EXCLUDED.note), updated_at = NOW()
       `;
       await saveStreams(sql, workout.workout_id, utenteId, activity);
+      await saveWatchFeedback(sql, workout.workout_id, utenteId, activity);
       await syncActivityText(sql, workout.workout_id, activity);
       await notifyCoach(sql, { utenteId, actor, provider, workout, day, description, verb: 'completato' });
       return { workout, merged: true, day, description };
@@ -243,6 +258,7 @@ export async function saveImportedActivity(sql, { utenteId, activity, provider =
     ON CONFLICT (workout_id, utenteid) DO NOTHING
   `;
   await saveStreams(sql, workout.workout_id, utenteId, activity);
+  await saveWatchFeedback(sql, workout.workout_id, utenteId, activity);
   await syncActivityText(sql, workout.workout_id, activity);
   await notifyCoach(sql, { utenteId, actor, provider, workout, day, description, verb: provider === 'garmin' ? 'sincronizzato' : 'caricato', title: activity.title });
   return { workout, created: true, day, description };

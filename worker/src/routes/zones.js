@@ -209,22 +209,20 @@ const parseJson = (value, fallback) => {
 };
 const SPORT_OF = (sport) => (/cicl|bici|bike|cycl/i.test(sport || '') ? 'ciclismo' : /nuot|swim/i.test(sport || '') ? 'nuoto' : /corsa|run|trail/i.test(sport || '') ? 'corsa' : null);
 
-app.get('/records', async (c) => {
-  const user = c.get('user');
-  const { utenteId, error } = resolveTargetUserId(user, c.req.query('utenteId'));
-  if (error) return c.json({ message: error }, 400);
-  const sql = db(c.env);
-  if (!await assertAccessToAthlete(sql, user, utenteId)) return c.json({ message: 'Accesso negato' }, 403);
+// Migliori tempi di ogni attivita' (dai campioni o dai giri dell'orologio), in ordine di data.
+// Ritorna { corsa: { 1000: [{ secondi, data, workout_id, titolo, approssimato }] }, ... }
+async function collectEfforts(sql, utenteId, { sport: onlySport = null, until = null } = {}) {
   const rows = await sql`
     SELECT w.workout_id, to_char(w.data, 'YYYY-MM-DD') AS data, w.titolo, w.sport, s.samples_json, s.laps_json
     FROM calendar_workouts w JOIN activity_streams s ON s.workout_id = w.workout_id
     WHERE w.utenteid = ${utenteId} AND w.stato = 'completato' AND w.tipo IN ('endurance', 'test')
+      AND (${until}::date IS NULL OR w.data <= ${until}::date)
     ORDER BY w.data, w.workout_id
   `;
   const efforts = { corsa: {}, ciclismo: {}, nuoto: {} };
   for (const row of rows) {
     const sport = SPORT_OF(row.sport);
-    if (!sport) continue;
+    if (!sport || (onlySport && sport !== onlySport)) continue;
     const samples = parseJson(row.samples_json, {});
     let found = {};
     let approx = new Set();
@@ -247,19 +245,100 @@ app.get('/records', async (c) => {
       (efforts[sport][meters] ||= []).push({ secondi: seconds, data: row.data, workout_id: row.workout_id, titolo: row.titolo, approssimato: approx.has(Number(meters)) });
     }
   }
+  return efforts;
+}
+
+// record battuti nel tempo: ogni tentativo piu' veloce di tutti i precedenti
+function progressionOf(all) {
+  const progressione = [];
+  for (const effort of all) if (!progressione.length || effort.secondi < progressione[progressione.length - 1].secondi) progressione.push(effort);
+  return progressione;
+}
+
+app.get('/records', async (c) => {
+  const user = c.get('user');
+  const { utenteId, error } = resolveTargetUserId(user, c.req.query('utenteId'));
+  if (error) return c.json({ message: error }, 400);
+  const sql = db(c.env);
+  if (!await assertAccessToAthlete(sql, user, utenteId)) return c.json({ message: 'Accesso negato' }, 403);
+  const efforts = await collectEfforts(sql, utenteId);
   const out = {};
   for (const [sport, distances] of Object.entries(RECORD_DISTANCES)) {
     const list = distances.map((meters) => {
       const all = efforts[sport][meters] || [];
       if (!all.length) return { distanza: meters, migliore: null, top: [], progressione: [] };
       const sorted = [...all].sort((a, b) => a.secondi - b.secondi);
-      const progressione = [];
-      for (const effort of all) if (!progressione.length || effort.secondi < progressione[progressione.length - 1].secondi) progressione.push(effort);
-      return { distanza: meters, migliore: sorted[0], top: sorted.slice(0, 5), progressione: progressione.reverse() };
+      return { distanza: meters, migliore: sorted[0], top: sorted.slice(0, 5), progressione: progressionOf(all).reverse() };
     });
     if (list.some((item) => item.migliore)) out[sport] = list;
   }
   return c.json({ athlete_id: utenteId, sport: out });
+});
+
+// GET /zones/records/workout/:id — record personali battuti in questo allenamento (la "coppa" nel dettaglio).
+// Conta come record solo se migliora tutti i tentativi precedenti e non e' il primo in assoluto su quella distanza.
+app.get('/records/workout/:id{[0-9]+}', async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const workout = (await sql`
+    SELECT workout_id, utenteid, sport, to_char(data, 'YYYY-MM-DD') AS data FROM calendar_workouts WHERE workout_id = ${id}
+  `)[0];
+  if (!workout || !await assertAccessToAthlete(sql, user, workout.utenteid)) return c.json({ message: 'Allenamento non trovato' }, 404);
+  const sport = SPORT_OF(workout.sport);
+  if (!sport) return c.json({ records: [] });
+  const efforts = await collectEfforts(sql, workout.utenteid, { sport, until: workout.data });
+  const records = [];
+  for (const meters of RECORD_DISTANCES[sport] || []) {
+    const all = efforts[sport][meters] || [];
+    const index = all.findIndex((effort) => effort.workout_id === id);
+    if (index <= 0 || all[index].approssimato) continue; // primo tentativo o tempo approssimato: niente coppa
+    const previousBest = Math.min(...all.slice(0, index).map((effort) => effort.secondi));
+    if (all[index].secondi < previousBest) records.push({ distanza: meters, secondi: all[index].secondi, precedente: previousBest });
+  }
+  return c.json({ sport, records });
+});
+
+// GET /zones/history?utenteId=&sport=corsa — storico delle uscite svolte (corsa, bici, nuoto): data, distanza, tempo,
+// FC, dislivello e numero di intertempi; il tempo e' quello dei giri dell'orologio se ci sono, altrimenti la durata
+app.get('/history', async (c) => {
+  const user = c.get('user');
+  const { utenteId, error } = resolveTargetUserId(user, c.req.query('utenteId'));
+  if (error) return c.json({ message: error }, 400);
+  const sql = db(c.env);
+  if (!await assertAccessToAthlete(sql, user, utenteId)) return c.json({ message: 'Accesso negato' }, 403);
+  const wanted = ['corsa', 'ciclismo', 'nuoto'].includes(c.req.query('sport')) ? c.req.query('sport') : 'corsa';
+  const rows = await sql`
+    SELECT w.workout_id, to_char(w.data, 'YYYY-MM-DD') AS data, w.titolo, w.sport, w.distance_km, w.avg_hr, w.elev_gain_m,
+           w.durata_secondi, w.durata_minuti, w.external_provider, f.durata_effettiva_minuti, f.rpe, f.sensazione,
+           s.laps_json
+    FROM calendar_workouts w
+    LEFT JOIN workout_feedback f ON f.workout_id = w.workout_id AND f.utenteid = w.utenteid
+    LEFT JOIN activity_streams s ON s.workout_id = w.workout_id
+    WHERE w.utenteid = ${utenteId} AND w.stato = 'completato' AND w.distance_km > 0
+    ORDER BY w.data DESC, w.workout_id DESC
+    LIMIT 400
+  `;
+  const items = [];
+  for (const row of rows) {
+    if (SPORT_OF(row.sport) !== wanted) continue;
+    const laps = parseJson(row.laps_json, []).filter((lap) => lap?.secondi > 0);
+    // tempo dai giri solo se coprono tutta l'uscita (somma dei metri dei giri ~ distanza)
+    const lapMeters = laps.reduce((sum, lap) => sum + (Number(lap.metri) || 0), 0);
+    const meters = Number(row.distance_km) * 1000;
+    const lapSeconds = lapMeters >= meters * 0.95 ? laps.reduce((sum, lap) => sum + (Number(lap.secondi) || 0), 0) : 0;
+    const seconds = lapSeconds
+      || (row.external_provider && !row.durata_effettiva_minuti ? Number(row.durata_secondi) || (Number(row.durata_minuti) || 0) * 60 : 0)
+      || (Number(row.durata_effettiva_minuti) || 0) * 60
+      || Number(row.durata_secondi) || 0;
+    items.push({
+      workout_id: row.workout_id, data: row.data, titolo: row.titolo, metri: Math.round(Number(row.distance_km) * 1000),
+      secondi: Math.round(seconds) || null, fc_media: row.avg_hr || null, dislivello: row.elev_gain_m || null,
+      intertempi: laps.length > 1 ? laps.length : 0, rpe: row.rpe || null, sensazione: row.sensazione || null,
+    });
+    if (items.length >= 200) break;
+  }
+  return c.json({ sport: wanted, items });
 });
 
 app.put('/', roleCheck('personal_trainer'), async (c) => {

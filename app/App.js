@@ -96,6 +96,7 @@ import DevErrorsScreen from './screens/dev/DevErrorsScreen';
 import DevFeedbackScreen from './screens/dev/DevFeedbackScreen';
 import ChatListScreen from './screens/ChatListScreen';
 import ChatScreen from './screens/ChatScreen';
+import ActivityHistoryScreen from './screens/ActivityHistoryScreen';
 import { syncPush } from './utils/push';
 import { installGlobalErrorHandlers, reportError, setCurrentScreen } from './utils/errorReporter';
 import { NotificationsProvider, useNotifications } from './context/NotificationsContext';
@@ -348,6 +349,7 @@ function ZonesStack() {
     <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="ZonesHome" component={ZonesScreen} options={{ title: 'Zone' }} />
       <Stack.Screen name="Records" component={RecordsScreen} options={{ title: 'Record personali' }} />
+      <Stack.Screen name="ActivityHistory" component={ActivityHistoryScreen} options={{ title: 'Storico uscite' }} />
       <Stack.Screen name="WorkoutDetail" component={WorkoutDetailScreen} options={{ title: 'Dettaglio workout' }} />
       <Stack.Screen name="Clients" component={ClientsScreen} options={{ title: 'I miei atleti' }} />
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profilo' }} />
