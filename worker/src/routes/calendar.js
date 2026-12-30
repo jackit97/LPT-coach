@@ -1414,7 +1414,8 @@ app.get('/:id', async (c) => {
   // Forza: video di esecuzione e dubbi dell'atleta + stato del report inviato al coach
   const isStrength = workout.tipo !== 'endurance' && exercises.length > 0;
   const executions = isStrength ? await executionsFor(c, sql, id) : {};
-  const report = isStrength ? await reportFor(sql, id) : null;
+  // report per il coach: per tutti gli allenamenti (forza, funzionale, endurance)
+  const report = await reportFor(sql, id);
 
   return c.json({
     ...workout,

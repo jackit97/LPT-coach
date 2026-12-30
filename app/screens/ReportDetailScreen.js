@@ -121,6 +121,44 @@ export default function ReportDetailScreen({ route, navigation }) {
         </View>
       )}
 
+      {(() => {
+        // dati dell'attivita' (orologio o inseriti dall'atleta): distanza, tempo, passo, FC, dislivello
+        const a = report.attivita;
+        if (!a) return null;
+        const items = [];
+        if (a.distance_km) items.push(['Distanza', `${String(Number(a.distance_km).toFixed(2)).replace('.', ',')} km`]);
+        if (a.secondi) {
+          const t = Math.round(a.secondi);
+          const h = Math.floor(t / 3600);
+          const m = Math.floor((t % 3600) / 60);
+          items.push(['Tempo', h ? `${h}:${String(m).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}` : `${m}:${String(t % 60).padStart(2, '0')}`]);
+        }
+        if (a.distance_km && a.secondi) {
+          if (a.sport === 'ciclismo') items.push(['Velocità media', `${((a.distance_km / a.secondi) * 3600).toFixed(1).replace('.', ',')} km/h`]);
+          else {
+            const per = a.sport === 'nuoto' ? 100 : 1000;
+            const p = Math.round((a.secondi / (a.distance_km * 1000)) * per);
+            items.push(['Passo medio', `${Math.floor(p / 60)}:${String(p % 60).padStart(2, '0')} ${a.sport === 'nuoto' ? '/100 m' : '/km'}`]);
+          }
+        }
+        if (a.avg_hr) items.push(['FC media', `${a.avg_hr} bpm`]);
+        if (a.elev_gain_m) items.push(['Dislivello', `+${a.elev_gain_m} m`]);
+        if (!items.length) return null;
+        return (
+          <View style={styles.card}>
+            <Text style={styles.section}>Attività{a.origine === 'garmin' ? ' (Garmin)' : a.origine === 'strava' ? ' (Strava)' : ''}</Text>
+            <View style={styles.stats}>
+              {items.map(([label, value]) => (
+                <View key={label} style={styles.stat}>
+                  <Text style={styles.statLabel}>{label}</Text>
+                  <Text style={styles.statValue}>{value}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        );
+      })()}
+
       {renderWithSupersets(report.esercizi || [], (exercise, exIndex, ss) => {
         const prescribed = [exercise.serie && `${exercise.serie} serie`, exercise.ripetizioni && `${exercise.ripetizioni} rip`, exercise.carico, exercise.recupero && `rec ${exercise.recupero}`].filter(Boolean).join(' · ');
         const empty = !exercise.video_url && !exercise.dubbi && !exercise.note_atleta && !exercise.serie_eseguite?.length;

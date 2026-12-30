@@ -415,8 +415,8 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         note: note || null,
       });
       await load();
-      const strength = workout?.tipo !== 'endurance' && (workout?.esercizi?.length || 0) > 0;
-      if (completato && strength) askSendReport();
+      // completato: invito (dentro la pagina) a mandare il report al coach, per ogni tipo di allenamento
+      if (completato && !isCoach) setSuggestReport(true);
       else Alert.alert('Fatto', 'Feedback salvato');
     } catch (e) {
       Alert.alert('Errore', e?.response?.data?.message || 'Impossibile salvare il feedback');
@@ -425,32 +425,21 @@ export default function WorkoutDetailScreen({ route, navigation }) {
     }
   };
 
-  // Report per il coach: feedback, note, dubbi e video di esecuzione di ogni esercizio
+  // Report per il coach: feedback, note, dati dell'attivita' e (forza) dubbi e video di esecuzione di ogni esercizio
   const [sendingReport, setSendingReport] = useState(false);
+  const [suggestReport, setSuggestReport] = useState(false);
   const sendReport = async () => {
     setSendingReport(true);
     try {
       await api.post('/reports', { workoutId });
       await load();
-      Alert.alert('Report inviato', 'Il coach riceverà una notifica con video, note e dubbi.');
+      setSuggestReport(false);
+      Alert.alert('Report inviato', 'Il coach riceverà una notifica con il tuo feedback e le note.');
     } catch (e) {
       Alert.alert('Errore', e?.response?.data?.message || 'Impossibile inviare il report');
     } finally {
       setSendingReport(false);
     }
-  };
-  const askSendReport = () => {
-    const videos = (workout?.esercizi || []).filter((ex) => ex.esecuzione_video_url).length;
-    const doubts = (workout?.esercizi || []).filter((ex) => String(ex.esecuzione_dubbi || '').trim()).length;
-    const summary = [videos ? `${videos} video` : null, doubts ? `${doubts} ${doubts === 1 ? 'dubbio' : 'dubbi'}` : null].filter(Boolean).join(' e ');
-    Alert.alert(
-      'Allenamento completato',
-      `Vuoi inviare il report al coach${summary ? ` (${summary}, note e feedback)` : ' con il tuo feedback e le note'}?`,
-      [
-        { text: 'Non inviare', style: 'cancel' },
-        { text: 'Invia report', onPress: sendReport },
-      ],
-    );
   };
 
   const [openExercise, setOpenExercise] = useState(null);
@@ -1159,8 +1148,8 @@ export default function WorkoutDetailScreen({ route, navigation }) {
         onRecoveryRemoved={() => { setOpenExercise(null); load(); }}
       />
 
-      {workout.tipo !== 'endurance' && workout.esercizi?.length > 0 && (workout.report || (!isCoach && workout.stato === 'completato')) && (
-        <View style={styles.reportCard}>
+      {(workout.report || (!isCoach && workout.stato === 'completato')) && (
+        <View style={[styles.reportCard, suggestReport && !workout.report && styles.reportCardHighlight]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
             <Ionicons name="document-text-outline" size={20} color={colors.primary} />
             <Text style={[typography.h3, { flex: 1 }]}>Report per il coach</Text>
@@ -1171,7 +1160,10 @@ export default function WorkoutDetailScreen({ route, navigation }) {
               {' · '}{workout.report.letto_at ? 'letto dal coach' : 'non ancora letto'}
             </Text>
           ) : (
-            <Text style={styles.reportMeta}>Non ancora inviato. Allega video di esecuzione e dubbi dai singoli esercizi.</Text>
+            <Text style={styles.reportMeta}>
+              {suggestReport ? 'Allenamento completato! ' : ''}Non ancora inviato: il coach riceve sensazione, RPE, note{workout.external_provider || workout.distance_km ? ' e i dati dell\'attività' : ''}
+              {workout.tipo !== 'endurance' && workout.esercizi?.length > 0 ? '. Puoi allegare video di esecuzione e dubbi dai singoli esercizi.' : '.'}
+            </Text>
           )}
           {!!workout.report && !isCoach && (
             <View style={{ marginTop: spacing.sm }}>
@@ -1206,6 +1198,33 @@ export default function WorkoutDetailScreen({ route, navigation }) {
               )}
             </Pressable>
           )}
+        </View>
+      )}
+
+      {isCoach && workout.feedback && (workout.feedback.sensazione || workout.feedback.rpe || workout.feedback.note || workout.feedback.durata_effettiva_minuti) && (
+        <View style={styles.section}>
+          <Text style={typography.h3}>Feedback dell'atleta</Text>
+          <View style={styles.athleteFeedbackRow}>
+            {!!workout.feedback.sensazione && (
+              <View style={[styles.athleteFeedbackChip, ['difficile', 'pessimo'].includes(workout.feedback.sensazione) && styles.athleteFeedbackBad]}>
+                <Text style={styles.athleteFeedbackLabel}>Sensazione</Text>
+                <Text style={[styles.athleteFeedbackValue, { textTransform: 'capitalize' }]}>{workout.feedback.sensazione}</Text>
+              </View>
+            )}
+            {!!workout.feedback.rpe && (
+              <View style={[styles.athleteFeedbackChip, workout.feedback.rpe >= 9 && styles.athleteFeedbackBad]}>
+                <Text style={styles.athleteFeedbackLabel}>RPE</Text>
+                <Text style={styles.athleteFeedbackValue}>{workout.feedback.rpe}/10</Text>
+              </View>
+            )}
+            {!!workout.feedback.durata_effettiva_minuti && (
+              <View style={styles.athleteFeedbackChip}>
+                <Text style={styles.athleteFeedbackLabel}>Durata</Text>
+                <Text style={styles.athleteFeedbackValue}>{workout.feedback.durata_effettiva_minuti} min</Text>
+              </View>
+            )}
+          </View>
+          {!!workout.feedback.note && <Text style={styles.athleteFeedbackNote}>{workout.feedback.note}</Text>}
         </View>
       )}
 
@@ -1336,6 +1355,13 @@ const styles = StyleSheet.create({
   execChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 4 },
   execChip: { fontSize: 11, fontWeight: '700', color: colors.primary, backgroundColor: colors.primaryLight, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden', maxWidth: '100%' },
   execChipDoubt: { color: '#92400E', backgroundColor: '#FEF3C7' },
+  athleteFeedbackRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
+  athleteFeedbackChip: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, minWidth: 90 },
+  athleteFeedbackBad: { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5' },
+  athleteFeedbackLabel: { fontSize: 11, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' },
+  athleteFeedbackValue: { fontSize: 16, fontWeight: '800', color: colors.text, marginTop: 2 },
+  athleteFeedbackNote: { fontSize: 14, color: colors.text, marginTop: spacing.sm, lineHeight: 20 },
+  reportCardHighlight: { borderColor: colors.primary, borderWidth: 2, backgroundColor: colors.primaryLight },
   reportCard: { marginTop: spacing.xl, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.xs },
   reportMeta: { ...typography.caption },
   reportButton: { backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.md, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center', minHeight: 46 },

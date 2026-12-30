@@ -239,7 +239,20 @@ async function buildSnapshot(sql, workout) {
   return {
     workout: { workout_id: workout.workout_id, titolo: workout.titolo, data: workout.data, tipo: workout.tipo },
     feedback,
+    attivita: activitySummary(workout, feedback),
     esercizi: exercises.map((row) => ({ ...row, ha_video: !!row.ha_video })),
+  };
+}
+
+// Dati dell'attivita' (orologio o inseriti dall'atleta) per i report di endurance e funzionali
+function activitySummary(workout, feedback) {
+  const minutes = Number(feedback?.durata_effettiva_minuti) || 0;
+  const seconds = minutes ? minutes * 60 : Number(workout.durata_secondi) || 0;
+  const km = Number(workout.distance_km) || 0;
+  if (!km && !workout.avg_hr && !seconds) return null;
+  return {
+    sport: workout.sport || null, distance_km: km || null, avg_hr: workout.avg_hr || null,
+    elev_gain_m: workout.elev_gain_m || null, secondi: seconds || null, origine: workout.external_provider || null,
   };
 }
 
@@ -269,7 +282,11 @@ app.post('/', async (c) => {
     tipo: 'report',
     mittenteId: user.userId,
     titolo: `${await userName(sql, user.userId)} ti ha inviato il report di "${workout.titolo}"`,
-    messaggio: [fmtDay(workout.data), videos ? `${videos} video` : null, doubts ? `${doubts} ${doubts === 1 ? 'dubbio' : 'dubbi'}` : null].filter(Boolean).join(' · '),
+    messaggio: [
+      fmtDay(workout.data), snapshot.feedback?.rpe ? `RPE ${snapshot.feedback.rpe}` : null,
+      snapshot.feedback?.sensazione ? `sensazione ${snapshot.feedback.sensazione}` : null,
+      videos ? `${videos} video` : null, doubts ? `${doubts} ${doubts === 1 ? 'dubbio' : 'dubbi'}` : null,
+    ].filter(Boolean).join(' · '),
     link: { screen: 'ReportDetail', params: { reportId: report.report_id } },
   });
   return c.json(report, 201);
@@ -370,10 +387,29 @@ app.get('/:id{[0-9]+}', async (c) => {
       watchSets = exercisesFromFileSets(samples?.sets || []);
     } catch { watchSets = []; }
   }
+  // feedback e dati dell'attivita' sempre quelli attuali (l'atleta puo' averli cambiati dopo l'invio,
+  // o possono essere arrivati dall'orologio)
+  let feedback = content.feedback || null;
+  let attivita = content.attivita || null;
+  try {
+    const now = (await sql`
+      SELECT f.completato, f.rpe, f.sensazione, f.durata_effettiva_minuti, f.note,
+             w.distance_km, w.avg_hr, w.elev_gain_m, w.durata_secondi, w.sport, w.external_provider
+      FROM calendar_workouts w
+      LEFT JOIN workout_feedback f ON f.workout_id = w.workout_id AND f.utenteid = w.utenteid
+      WHERE w.workout_id = ${report.workout_id}
+    `)[0];
+    if (now) {
+      const fresh = { completato: now.completato, rpe: now.rpe, sensazione: now.sensazione, durata_effettiva_minuti: now.durata_effettiva_minuti, note: now.note };
+      if (Object.values(fresh).some((value) => value !== null && value !== undefined)) feedback = fresh;
+      attivita = activitySummary(now, fresh) || attivita;
+    }
+  } catch { /* si usa la fotografia dell'invio */ }
   const { contenuto_json: _json, ...rest } = report;
   return c.json({
     ...rest,
-    feedback: content.feedback || null,
+    feedback,
+    attivita,
     esercizi: (content.esercizi || []).map((exercise) => {
       const id = currentId(exercise);
       return {
