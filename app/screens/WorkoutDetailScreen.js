@@ -491,23 +491,40 @@ export default function WorkoutDetailScreen({ route, navigation }) {
     }
   };
 
-  const deleteWorkout = () => {
+  // conferma nella pagina (nella PWA installata su Android window.confirm non compare)
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
+  const deleteWorkout = () => { setDeleteError(null); setConfirmDelete(true); };
+  const doDelete = async () => {
+    setDeleting(true);
+    setDeleteError(null);
+    try { await api.delete(`/calendar/${workoutId}`); navigation.goBack(); }
+    catch (error) { setDeleteError(error?.response?.data?.message || 'Impossibile eliminare il workout'); }
+    finally { setDeleting(false); }
+  };
+  const deleteText = () => {
     const imported = workout?.external_provider === 'file';
     const done = workout?.stato === 'completato';
-    const message = imported ? 'Eliminare questa attività importata? Potrai ricaricare il file con ⤓ Importa.'
-      : done ? `Eliminare "${workout?.titolo}" e i dati registrati (feedback, serie, grafici)? L'operazione non si può annullare.` : 'Sei sicuro?';
-    Alert.alert(done ? 'Elimina allenamento svolto' : imported ? 'Elimina attività' : 'Elimina workout', message, [
-      { text: 'Annulla', style: 'cancel' },
-      {
-        text: 'Elimina',
-        style: 'destructive',
-        onPress: async () => {
-          try { await api.delete(`/calendar/${workoutId}`); navigation.goBack(); }
-          catch (error) { Alert.alert('Errore', error?.response?.data?.message || 'Impossibile eliminare il workout'); }
-        },
-      },
-    ]);
+    const day = String(workout?.data || '').slice(0, 10).split('-').reverse().slice(0, 2).join('/');
+    if (imported) return 'Eliminare questa attività importata? Potrai ricaricare il file con ⤓ Importa.';
+    if (done) return `Eliminare "${workout?.titolo}" e i dati registrati (feedback, serie, grafici)? L'operazione non si può annullare.`;
+    if (workout?.schedaid) return `Tolgo solo l'allenamento del ${day}: gli altri giorni e le altre settimane della scheda restano in calendario. Per togliere un giorno della scheda in tutte le settimane usa «Modifica scheda».`;
+    if (workout?.plan_assignment_id) return `Tolgo solo l'allenamento del ${day}: il resto del piano resta in calendario.`;
+    return `Eliminare "${workout?.titolo}" dal calendario?`;
   };
+  const deleteConfirmBox = confirmDelete && (
+    <View style={styles.unlinkBox}>
+      <Text style={styles.unlinkText}>{deleteText()}</Text>
+      {!!deleteError && <Text style={[styles.unlinkText, { color: colors.danger }]}>{deleteError}</Text>}
+      <View style={styles.unlinkRow}>
+        <Pressable style={styles.unlinkCancel} onPress={() => setConfirmDelete(false)} disabled={deleting}><Text style={styles.unlinkCancelText}>Annulla</Text></Pressable>
+        <Pressable style={[styles.unlinkConfirm, { backgroundColor: colors.danger }]} onPress={doDelete} disabled={deleting} accessibilityLabel="Conferma eliminazione">
+          {deleting ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.unlinkConfirmText}>Elimina</Text>}
+        </Pressable>
+      </View>
+    </View>
+  );
 
   if (loading || !workout) {
     return <View style={styles.center}><ActivityIndicator color={colors.primary} size="large" /></View>;
@@ -1229,6 +1246,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
       )}
 
       {isCoach ? (
+        <>
         <View style={styles.coachActions}>
           <Pressable style={styles.secondaryButton} onPress={() => navigation.navigate(workout.tipo === 'endurance' ? 'EnduranceWorkoutEditor' : workout.tipo === 'funzionale' ? 'FunctionalWorkoutEditor' : 'WorkoutEditor', { workoutId: workout.workout_id })}>
             <Text style={styles.secondaryButtonText}>Modifica</Text>
@@ -1242,6 +1260,8 @@ export default function WorkoutDetailScreen({ route, navigation }) {
             <Text style={styles.dangerButtonText}>Elimina</Text>
           </Pressable>
         </View>
+        {deleteConfirmBox}
+        </>
       ) : (
         <>
         {(workout.external_provider || workout.stato === 'completato') && (
@@ -1250,6 +1270,7 @@ export default function WorkoutDetailScreen({ route, navigation }) {
             <Text style={styles.dangerButtonText}>{workout.external_provider && workout.stato !== 'completato' ? 'Elimina attività importata' : 'Elimina allenamento svolto'}</Text>
           </Pressable>
         )}
+        {deleteConfirmBox}
         <View style={styles.section}>
           <Text style={typography.h3}>Il tuo feedback</Text>
 

@@ -659,12 +659,12 @@ async function insertSheetWorkoutsBulk(sql, rows) {
 app.put('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
   const user = c.get('user');
   const sql = db(c.env);
-  const { schedaIds = [], nome, datafine, giorni = [], nuoviGiorni = [] } = await c.req.json().catch(() => ({}));
-  const ids = [...new Set(schedaIds.map(Number).filter(Boolean))];
+  const { schedaIds = [], nome, datafine, giorni = [], nuoviGiorni = [], rimuoviGiorni = [] } = await c.req.json().catch(() => ({}));
+  let ids = [...new Set(schedaIds.map(Number).filter(Boolean))];
   if (!ids.length || !String(nome || '').trim() || !/^\d{4}-\d{2}-\d{2}$/.test(String(datafine || ''))) {
     return c.json({ message: 'Nome, scadenza e giorni della scheda sono richiesti' }, 400);
   }
-  const rows = await sql`SELECT * FROM schedeallenamento WHERE schedaid = ANY(${ids})`;
+  let rows = await sql`SELECT * FROM schedeallenamento WHERE schedaid = ANY(${ids})`;
   if (rows.length !== ids.length || new Set(rows.map((row) => row.utenteid)).size !== 1) return c.json({ message: 'Scheda non trovata' }, 404);
   const athleteId = rows[0].utenteid;
   if (!await assertCoachOwnsAthlete(sql, user.userId, athleteId)) return c.json({ message: 'Accesso negato' }, 403);
@@ -680,6 +680,24 @@ app.put('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
     return c.json({ message: 'Per ogni giorno nuovo indica la data del primo allenamento' }, 400);
   }
   if (!isAutoSheet && addedDays.some((day) => day.data > datafine)) return c.json({ message: 'La data del primo allenamento deve essere entro la scadenza' }, 400);
+  const removeIds = [...new Set((Array.isArray(rimuoviGiorni) ? rimuoviGiorni : []).map(Number))].filter((id) => ids.includes(id));
+  if (removeIds.length && removeIds.length >= rows.length) return c.json({ message: 'Nella scheda deve restare almeno uno dei giorni già salvati' }, 400);
+
+  // Giorni tolti dalla scheda: spariscono i loro allenamenti da fare (da oggi in poi); quelli gia' svolti
+  // restano nel calendario con i loro dati, come allenamenti a se'
+  let removedDays = 0;
+  if (removeIds.length) {
+    const gone = await sql`
+      DELETE FROM calendar_workouts WHERE schedaid = ANY(${removeIds}) AND stato <> 'completato' AND data >= ${today}
+      RETURNING endurance_session_id
+    `;
+    const goneSessions = gone.map((row) => row.endurance_session_id).filter(Boolean);
+    if (goneSessions.length) await sql`DELETE FROM endurance_sessions WHERE session_id = ANY(${goneSessions})`;
+    await sql`DELETE FROM schedeallenamento WHERE schedaid = ANY(${removeIds})`;
+    removedDays = removeIds.length;
+    rows = rows.filter((row) => !removeIds.includes(row.schedaid));
+    ids = ids.filter((id) => !removeIds.includes(id));
+  }
 
   // nomi e note dei giorni: una query
   const sheetUpdates = rows.map((row) => {
@@ -877,9 +895,34 @@ app.put('/strength-sheets', roleCheck('personal_trainer'), async (c) => {
     }
     // programmazione settimanale: la sync qui sotto crea un allenamento a settimana dal primo giorno indicato
   }
+  // Giorni tolti da una scheda automatica: da domani il calendario si riprogramma con i giorni rimasti
+  // (senza buchi nella rotazione). Nella programmazione settimanale bastano le date tolte sopra.
+  if (removedDays && isAutoSheet && !addedDays.length) {
+    const auto = rows.find((row) => row.programmazione === 'auto') || rows[0];
+    let weekdays = parseWeekdays(auto?.giorni_settimana);
+    if (!weekdays.length) {
+      const profile = (await sql`SELECT giorni_allenamento FROM profiloutente WHERE utenteid = ${athleteId}`)[0];
+      weekdays = parseWeekdays(profile?.giorni_allenamento);
+    }
+    if (weekdays.length) {
+      const allRows = [...rows].sort((a, b) => a.schedaid - b.schedaid);
+      const from = addDaysIso(today > start ? today : addDaysIso(start, -1), 1);
+      await sql`DELETE FROM calendar_workouts WHERE schedaid = ANY(${ids}) AND stato <> 'completato' AND data >= ${from}`;
+      const last = (await sql`SELECT schedaid FROM calendar_workouts WHERE schedaid = ANY(${ids}) AND data < ${from} ORDER BY data DESC, workout_id DESC LIMIT 1`)[0];
+      const nextIndex = last ? (allRows.findIndex((row) => row.schedaid === last.schedaid) + 1) % allRows.length : 0;
+      const entries = from <= datafine
+        ? autoSchedule(from, datafine, weekdays, allRows.length).map((entry) => ({ data: entry.data, row: allRows[(entry.giorno + nextIndex) % allRows.length] }))
+        : [];
+      rescheduled = await insertSheetWorkoutsBulk(sql, entries.map((entry) => ({
+        utenteid: athleteId, coach: user.userId, schedaid: entry.row.schedaid, data: entry.data,
+        titolo: byId.get(entry.row.schedaid).nomescheda, descrizione: byId.get(entry.row.schedaid).notegenerali || null,
+      })));
+    }
+  }
   await syncSourceWorkouts(sql, athleteId, true); // ricopia gli esercizi negli allenamenti aggiornati o aggiunti
 
   const parts = [`${future.length} allenamenti futuri aggiornati`];
+  if (removedDays) parts.push(`${removedDays} ${removedDays === 1 ? 'giorno tolto' : 'giorni tolti'}${isAutoSheet ? ' e calendario riprogrammato' : ''}`);
   if (newDays) parts.push(`${newDays} ${newDays === 1 ? 'giorno aggiunto' : 'giorni aggiunti'}${isAutoSheet ? ' e calendario riprogrammato' : ''}`);
   if (removed) parts.push(`${removed} tolti dopo la nuova scadenza`);
   if (added) parts.push(`${added} aggiunti fino alla nuova scadenza`);
@@ -1675,12 +1718,13 @@ app.delete('/:id', async (c) => {
   // L'atleta puo' eliminare i propri allenamenti gia' svolti e le attivita' importate (file, Garmin, Strava)
   if (user.ruolo === 'cliente') {
     const rows = await sql`
-      SELECT workout_id, endurance_session_id, external_provider FROM calendar_workouts
+      SELECT workout_id, endurance_session_id, external_provider, schedaid FROM calendar_workouts
       WHERE workout_id = ${id} AND utenteid = ${user.userId} AND (external_provider IS NOT NULL OR stato = 'completato')
     `;
     if (!rows.length) return c.json({ message: 'Puoi eliminare solo gli allenamenti già svolti o le attività importate' }, 403);
     await sql`DELETE FROM calendar_workouts WHERE workout_id = ${id}`;
     if (rows[0].endurance_session_id) await sql`DELETE FROM endurance_sessions WHERE session_id = ${rows[0].endurance_session_id}`;
+    await keepSheetDayDeleted(sql, rows[0].schedaid);
     return c.json({ message: 'Eliminato' });
   }
   if (user.ruolo !== 'personal_trainer') return c.json({ message: 'Accesso negato' }, 403);
@@ -1691,8 +1735,18 @@ app.delete('/:id', async (c) => {
   if (owned.workout.endurance_session_id) {
     await sql`DELETE FROM endurance_sessions WHERE session_id = ${owned.workout.endurance_session_id}`;
   }
+  await keepSheetDayDeleted(sql, owned.workout.schedaid);
   return c.json({ message: 'Eliminato' });
 });
+
+// Tolta l'ultima data rimasta di un giorno della scheda: senza segno la sync del calendario
+// (che espande i giorni senza allenamenti) rimetterebbe tutte le settimane. Come per i giorni
+// nuovi mai programmati, il giorno resta nella scheda ma senza data di partenza.
+async function keepSheetDayDeleted(sql, schedaid) {
+  if (!schedaid) return;
+  const left = await sql`SELECT 1 FROM calendar_workouts WHERE schedaid = ${schedaid} LIMIT 1`;
+  if (!left.length) await sql`UPDATE schedeallenamento SET datainizio = NULL WHERE schedaid = ${schedaid}`;
+}
 
 // Replace the exercise list of a workout (coach)
 // Riscrive gli esercizi di un allenamento del calendario.
@@ -1812,6 +1866,73 @@ app.put('/:id/exercises', roleCheck('personal_trainer'), async (c) => {
   const rows = await sql`SELECT * FROM calendar_workout_exercises WHERE workout_id = ${id} ORDER BY order_index ASC`;
   if (applicaSuccessive) return c.json({ esercizi: rows, settimaneAggiornate: successive });
   return c.json(rows);
+});
+
+// Nome della scheda senza il " - Giorno N" finale: i giorni con lo stesso nome sono la stessa scheda
+const sheetBaseName = (value) => (String(value || '').match(/^(.*?)(?:\s+-\s+Giorno\s+([A-Za-z0-9]+))?$/i)?.[1] || String(value || '')).trim();
+
+// POST /calendar/:id/replace-exercise { sostituzioni: [{ da, a }] }
+// Esercizio cambiato in un allenamento di una scheda o di un piano assegnato: stesso cambio in tutto il programma,
+// negli allenamenti non ancora svolti da questa data in poi (e nella scheda stessa). Carichi, serie e note restano.
+app.post('/:id{[0-9]+}/replace-exercise', roleCheck('personal_trainer'), async (c) => {
+  const sql = db(c.env);
+  const id = Number(c.req.param('id'));
+  const owned = await loadOwnedWorkout(sql, c.get('user'), id);
+  if (owned.error) return c.json({ message: owned.error }, owned.status);
+  const workout = owned.workout;
+  const body = await c.req.json().catch(() => ({}));
+  const pairs = (Array.isArray(body.sostituzioni) ? body.sostituzioni : [])
+    .map((pair) => ({ da: String(pair?.da || '').trim().slice(0, 150), a: String(pair?.a || '').trim().slice(0, 150) }))
+    .filter((pair) => pair.da && pair.a && nameKey(pair.da) !== nameKey(pair.a))
+    .slice(0, 20);
+  if (!pairs.length) return c.json({ message: 'Nessun esercizio da cambiare' }, 400);
+  const from = isoDay(workout.data);
+  let targets = [];
+  let sheetIds = [];
+  if (workout.schedaid) {
+    const sheet = (await sql`SELECT nomescheda, utenteid FROM schedeallenamento WHERE schedaid = ${workout.schedaid}`)[0];
+    if (sheet) {
+      const base = sheetBaseName(sheet.nomescheda);
+      const siblings = await sql`SELECT schedaid, nomescheda FROM schedeallenamento WHERE utenteid = ${sheet.utenteid}`;
+      sheetIds = siblings.filter((row) => sheetBaseName(row.nomescheda) === base).map((row) => row.schedaid);
+    }
+    if (!sheetIds.length) sheetIds = [workout.schedaid];
+    targets = await sql`
+      SELECT workout_id FROM calendar_workouts
+      WHERE schedaid = ANY(${sheetIds}) AND stato <> 'completato' AND data >= ${from} AND workout_id <> ${id}
+    `;
+  } else if (workout.plan_assignment_id) {
+    targets = await sql`
+      SELECT workout_id FROM calendar_workouts
+      WHERE plan_assignment_id = ${workout.plan_assignment_id} AND stato <> 'completato' AND data >= ${from} AND workout_id <> ${id}
+    `;
+  } else {
+    return c.json({ message: 'Questo allenamento non fa parte di una scheda o di un piano' }, 400);
+  }
+  const targetIds = targets.map((row) => row.workout_id);
+  const json = JSON.stringify(pairs.map((pair) => ({ da: nameKey(pair.da), a: pair.a })));
+  // nome normalizzato come nameKey(): minuscole, spazi singoli
+  const changed = targetIds.length ? await sql`
+    UPDATE calendar_workout_exercises x SET nome = p.a, video_url = NULL
+    FROM jsonb_to_recordset(${json}::jsonb) AS p(da text, a text)
+    WHERE x.workout_id = ANY(${targetIds}) AND lower(regexp_replace(trim(x.nome), '\\s+', ' ', 'g')) = p.da
+    RETURNING x.workout_id
+  ` : [];
+  let sheetRows = [];
+  if (sheetIds.length) {
+    sheetRows = await sql`
+      UPDATE esercizischeda e SET nomeesercizio = p.a, videourl = NULL
+      FROM jsonb_to_recordset(${json}::jsonb) AS p(da text, a text)
+      WHERE e.schedaid = ANY(${sheetIds}) AND lower(regexp_replace(trim(e.nomeesercizio), '\\s+', ' ', 'g')) = p.da
+      RETURNING e.esercizioid
+    `;
+  }
+  const workouts = new Set(changed.map((row) => row.workout_id)).size;
+  return c.json({
+    allenamenti: workouts,
+    esercizi_scheda: sheetRows.length,
+    message: workouts ? `Cambio applicato anche a ${workouts} ${workouts === 1 ? 'altro allenamento' : 'altri allenamenti'} del programma.` : 'Negli altri allenamenti del programma l\'esercizio non c\'era.',
+  });
 });
 
 // POST /calendar/:id/feedback - athlete leaves feedback on their own workout

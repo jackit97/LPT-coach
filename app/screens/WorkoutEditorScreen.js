@@ -14,6 +14,8 @@ import { EditorSupersetHeader, editorSegment } from '../components/SupersetTag';
 import { colors, spacing, radius, typography, workoutTypeColors } from '../theme';
 import { trimpFromRpe } from '../utils/endurance';
 import ExerciseSuggestions from '../components/ExerciseSuggestions';
+import { Modal } from 'react-native';
+import { pushPlanSwaps } from '../utils/planSwaps';
 
 const TYPES = [
   { key: 'forza', label: 'Forza' },
@@ -59,7 +61,7 @@ export default function WorkoutEditorScreen({ route, navigation }) {
         setDurataMinuti(seconds ? String(Math.round(seconds / 60)) : '');
         setRpePianificato(template.rpe_pianificato ? String(template.rpe_pianificato) : '');
         setEsercizi((template.esercizi || []).map((e) => withKey({
-          nome: e.nomeesercizio, serie: e.serie ?? '', ripetizioni: e.ripetizioni ?? '', carico: e.carico ?? '',
+          nome: e.nomeesercizio, _orig: e.nomeesercizio, serie: e.serie ?? '', ripetizioni: e.ripetizioni ?? '', carico: e.carico ?? '',
           recupero: e.recupero ?? '', note: e.descrizione ?? '', video_url: e.videourl || '', superserie: e.superserie || null, riscaldamento: e.riscaldamento === true,
         })));
       })
@@ -79,7 +81,7 @@ export default function WorkoutEditorScreen({ route, navigation }) {
         const seconds = Number(full.durata_secondi ?? (Number(full.durata_minuti) || 0) * 60);
         setDurataMinuti(seconds ? String(Math.round(seconds / 60)) : '');
         setRpePianificato(full.rpe_pianificato ? String(full.rpe_pianificato) : '');
-        setEsercizi((full.esercizi || []).map((e) => withKey({ ...e })));
+        setEsercizi((full.esercizi || []).map((e) => withKey({ ...e, _orig: e.nome })));
       })
       .catch(() => Alert.alert('Errore', 'Impossibile caricare il workout'))
       .finally(() => setLoadingWorkout(false));
@@ -130,7 +132,35 @@ export default function WorkoutEditorScreen({ route, navigation }) {
     setExerciseSearch({ index: null, query: '', results: [] });
   };
 
-  const saveToLibrary = async () => {
+  // ---- esercizio cambiato: solo qui o in tutto il programma (scheda / piano assegnato / piano della libreria) ----
+  const exKey = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const renames = () => {
+    const list = [];
+    esercizi.forEach((exercise) => {
+      if (!exercise._orig || !String(exercise.nome || '').trim() || exKey(exercise._orig) === exKey(exercise.nome)) return;
+      if (!list.some((pair) => exKey(pair.da) === exKey(exercise._orig))) list.push({ da: exercise._orig, a: String(exercise.nome).trim() });
+    });
+    return list;
+  };
+  const planContext = route.params?.planContext || null;
+  const programKind = libraryMode
+    ? (planContext?.templateIds?.length ? 'piano-libreria' : null)
+    : existing?.schedaid ? 'scheda' : existing?.plan_assignment_id ? 'piano' : null;
+  const [programPrompt, setProgramPrompt] = useState(null); // elenco dei cambi da confermare
+  const askProgram = () => {
+    if (!isEdit && !libraryMode) return false;
+    if (!programKind) return false;
+    const list = renames();
+    if (!list.length) return false;
+    setProgramPrompt(list);
+    return true;
+  };
+  const programLabel = programKind === 'scheda' ? 'In tutta la scheda' : programKind === 'piano' ? 'In tutto il piano' : 'In tutto il piano';
+  const programHint = programKind === 'piano-libreria'
+    ? 'Anche negli altri allenamenti del piano dove compare. Gli allenamenti della libreria non cambiano: nel piano ne viene usata una versione a parte.'
+    : 'Anche negli altri allenamenti da fare, da questo in poi, dove compare. Carichi, serie e ripetizioni restano quelli di ogni allenamento.';
+
+  const saveToLibrary = async (choice) => {
     if (!titolo.trim()) return Alert.alert('Errore', 'Il titolo è richiesto');
     setSaving(true);
     try {
@@ -147,6 +177,22 @@ export default function WorkoutEditorScreen({ route, navigation }) {
       };
       if (libraryTemplateId) await api.put(`/workouts/templates/${libraryTemplateId}`, payload);
       else await api.post('/workouts/templates', payload);
+      if (choice === 'tutto' && planContext?.templateIds?.length) {
+        // un cambio alla volta: dopo il primo, gli allenamenti copiati hanno un id nuovo
+        let ids = [...planContext.templateIds];
+        const copies = [];
+        const infos = [];
+        for (const pair of renames()) {
+          const { data: result } = await api.post('/workouts/templates/replace-exercise', { templateIds: ids, da: pair.da, a: pair.a, planId: planContext.planId || null });
+          (result?.copie || []).forEach((copy) => {
+            ids = ids.map((id) => (id === copy.da ? copy.a : id));
+            const chained = copies.find((item) => item.a === copy.da);
+            if (chained) chained.a = copy.a; else copies.push({ ...copy });
+          });
+          (result?.templates || []).forEach((template) => { const at = infos.findIndex((item) => item.templateid === template.templateid); if (at >= 0) infos[at] = template; else infos.push(template); });
+        }
+        pushPlanSwaps(copies, infos);
+      }
       navigation.goBack();
     } catch (e) {
       Alert.alert('Errore', e?.response?.data?.message || 'Impossibile salvare in libreria');
@@ -155,8 +201,9 @@ export default function WorkoutEditorScreen({ route, navigation }) {
     }
   };
 
-  const onSave = async () => {
-    if (libraryMode) return saveToLibrary();
+  const onSave = async (choice) => {
+    if (!choice && askProgram()) return;
+    if (libraryMode) return saveToLibrary(choice);
     if (!titolo || !data) return Alert.alert('Errore', 'Titolo e data sono richiesti');
     setSaving(true);
     try {
@@ -168,7 +215,7 @@ export default function WorkoutEditorScreen({ route, navigation }) {
         descrizione,
         durataMinuti: durataMinuti ? Number(durataMinuti) : null,
         rpePianificato: rpePianificato ? Number(rpePianificato) : null,
-        esercizi: normalizeSupersets(esercizi.filter((e) => e.nome)).map(({ _key, ...e }) => e),
+        esercizi: normalizeSupersets(esercizi.filter((e) => e.nome)).map(({ _key, _orig, ...e }) => e),
       };
 
       let workoutId = editId;
@@ -177,6 +224,10 @@ export default function WorkoutEditorScreen({ route, navigation }) {
         const following = applyFollowing && existing?.schedaid && existing?.settimane_successive > 0;
         const { data: result } = await api.put(`/calendar/${workoutId}/exercises`, { esercizi: payload.esercizi, applicaSuccessive: following || undefined });
         if (following && result?.settimaneAggiornate) Alert.alert('Programma aggiornato', `Modifica applicata a questo allenamento e alle ${result.settimaneAggiornate} settimane successive.`);
+        if (choice === 'tutto') {
+          const { data: replaced } = await api.post(`/calendar/${workoutId}/replace-exercise`, { sostituzioni: renames() });
+          if (replaced?.message) Alert.alert('Programma aggiornato', replaced.message);
+        }
       } else {
         const { data: created } = await api.post('/calendar', payload);
         workoutId = created.workout_id;
@@ -312,11 +363,40 @@ export default function WorkoutEditorScreen({ route, navigation }) {
         </View>
       )}
 
+      <Modal visible={!!programPrompt} transparent animationType="fade" onRequestClose={() => setProgramPrompt(null)}>
+        <View style={styles.promptOverlay}>
+          <View style={styles.promptCard}>
+            <Text style={typography.h2}>Esercizio cambiato</Text>
+            {(programPrompt || []).map((pair) => (
+              <Text key={pair.da} style={styles.promptPair}>{pair.da} → {pair.a}</Text>
+            ))}
+            <Text style={styles.applyHint}>Lo cambio solo qui o in tutto il programma?</Text>
+            <Pressable style={styles.promptOption} onPress={() => { setProgramPrompt(null); onSave('solo'); }} accessibilityLabel="Solo in questo allenamento">
+              <Ionicons name="today-outline" size={20} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.applyLabel}>Solo in questo allenamento</Text>
+                <Text style={styles.applyHint}>Gli altri restano come sono.</Text>
+              </View>
+            </Pressable>
+            <Pressable style={styles.promptOption} onPress={() => { setProgramPrompt(null); onSave('tutto'); }} accessibilityLabel={programLabel}>
+              <Ionicons name="albums-outline" size={20} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.applyLabel}>{programLabel}</Text>
+                <Text style={styles.applyHint}>{programHint}</Text>
+              </View>
+            </Pressable>
+            <Pressable style={styles.promptCancel} onPress={() => setProgramPrompt(null)}>
+              <Text style={styles.cancelButtonText}>Annulla</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
       <View style={styles.actions}>
         <Pressable style={styles.cancelButton} onPress={() => navigation.goBack()} disabled={saving}>
           <Text style={styles.cancelButtonText}>Annulla</Text>
         </Pressable>
-        <Pressable style={styles.primaryButton} onPress={onSave} disabled={saving}>
+        <Pressable style={styles.primaryButton} onPress={() => onSave()} disabled={saving}>
           {saving ? <ActivityIndicator color={colors.textInverse} /> : <Text style={styles.primaryButtonText}>{planOnly ? 'Salva nel piano' : libraryMode ? 'Salva in libreria' : isEdit ? 'Salva modifiche' : 'Crea workout'}</Text>}
         </Pressable>
       </View>
@@ -325,6 +405,11 @@ export default function WorkoutEditorScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  promptOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: spacing.lg },
+  promptCard: { width: '100%', maxWidth: 460, backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.sm },
+  promptPair: { fontSize: 15, fontWeight: '800', color: colors.text },
+  promptCancel: { marginTop: spacing.xs, backgroundColor: colors.surfaceAlt, borderRadius: radius.md, paddingVertical: spacing.md, alignItems: 'center' },
+  promptOption: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
   applyBox: { marginTop: spacing.lg, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: spacing.sm },
   applyTitle: { fontWeight: '800', color: colors.text, fontSize: 14 },
   applyOption: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start', padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },

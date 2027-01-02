@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../api/client';
 import { colors, spacing, radius, typography, workoutTypeColors } from '../theme';
 import { sportInfo } from '../utils/endurance';
+import { takePlanSwaps } from '../utils/planSwaps';
 
 const DAY_NAMES = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 const sportOf = (template) => {
@@ -54,6 +55,19 @@ export default function PlanEditorScreen({ route, navigation }) {
   itemsRef.current = items;
   useFocusEffect(useCallback(() => {
     if (focusedOnce.current) {
+      // esercizio cambiato "in tutto il piano" dall'editor dell'allenamento: versioni nuove negli elementi del piano
+      const swaps = takePlanSwaps();
+      if (swaps.length) {
+        setItems((current) => current.map((row) => {
+          const swap = swaps.find((item) => item.da === row.templateid);
+          if (!swap) return row;
+          return {
+            ...row, templateid: swap.a,
+            nometemplate: swap.template?.nometemplate ?? row.nometemplate, tipo: swap.template?.tipo ?? row.tipo,
+            solo_piano: swap.template ? !!swap.template.solo_piano : row.solo_piano,
+          };
+        }));
+      }
       api.get('/workouts/templates/mine').then(({ data }) => setTemplates(data || [])).catch(() => {});
       // le versioni "solo piano" non sono in libreria: nome e tipo si rileggono una per una
       const soloIds = [...new Set(itemsRef.current.filter((item) => item.solo_piano).map((item) => item.templateid))];
@@ -69,10 +83,12 @@ export default function PlanEditorScreen({ route, navigation }) {
   const [itemMenu, setItemMenu] = useState(null); // elemento del piano toccato
   const [busy, setBusy] = useState(false);
   const editorFor = (template) => (template?.tipo === 'endurance' ? 'EnduranceWorkoutEditor' : template?.tipo === 'funzionale' ? 'FunctionalWorkoutEditor' : 'WorkoutEditor');
+  // gli altri allenamenti del piano: l'editor puo' chiedere se un esercizio cambiato va cambiato anche li'
+  const planContext = (templateId) => ({ planId, templateIds: [...new Set(items.map((row) => row.templateid).filter((id) => id !== templateId))] });
   const editTemplate = (item) => {
     const template = byTemplate.get(item.templateid) || item;
     setItemMenu(null);
-    navigation.navigate(editorFor(template), { libraryTemplateId: item.templateid, planOnly: !!item.solo_piano });
+    navigation.navigate(editorFor(template), { libraryTemplateId: item.templateid, planOnly: !!item.solo_piano, planContext: planContext(item.templateid) });
   };
   // versione dell'allenamento usata solo in questo giorno del piano (non compare nella libreria), poi apre l'editor
   const editCopy = async (item) => {
@@ -81,7 +97,7 @@ export default function PlanEditorScreen({ route, navigation }) {
       const { data: copy } = await api.post(`/workouts/templates/${item.templateid}/duplicate`, { soloPiano: true });
       setItems((current) => current.map((row) => (row.key === item.key ? { ...row, templateid: copy.templateid, nometemplate: copy.nometemplate, tipo: copy.tipo, solo_piano: true } : row)));
       setItemMenu(null);
-      navigation.navigate(editorFor(copy), { libraryTemplateId: copy.templateid, planOnly: true });
+      navigation.navigate(editorFor(copy), { libraryTemplateId: copy.templateid, planOnly: true, planContext: { planId, templateIds: [...new Set(items.filter((row) => row.key !== item.key).map((row) => row.templateid))] } });
     } catch (e) {
       Alert.alert('Errore', e?.response?.data?.message || 'Impossibile creare la copia');
     } finally {
@@ -117,6 +133,13 @@ export default function PlanEditorScreen({ route, navigation }) {
     setQuery('');
   };
   const removeItem = (key) => setItems((current) => current.filter((item) => item.key !== key));
+  // svuota un giorno: solo in quella settimana o lo stesso giorno in tutte le settimane
+  const [clearDay, setClearDay] = useState(null); // { settimana, giorno }
+  const clearDayItems = (allWeeks) => {
+    const { settimana, giorno } = clearDay;
+    setItems((current) => current.filter((item) => !(item.giorno === giorno && (allWeeks || item.settimana === settimana))));
+    setClearDay(null);
+  };
   const copyPreviousWeek = (week) => {
     const previous = items.filter((item) => item.settimana === week - 1);
     if (!previous.length) return;
@@ -203,6 +226,11 @@ export default function PlanEditorScreen({ route, navigation }) {
                       <Pressable style={styles.addChip} onPress={() => setPicker({ settimana: week, giorno: d + 1 })} disabled={!templates.length}>
                         <Ionicons name="add" size={14} color={colors.textMuted} />
                       </Pressable>
+                      {dayItems.length > 0 && (
+                        <Pressable style={styles.clearChip} onPress={() => setClearDay({ settimana: week, giorno: d + 1 })} hitSlop={4} accessibilityLabel={`Svuota ${day} della settimana ${week}`}>
+                          <Ionicons name="trash-outline" size={13} color={colors.danger} />
+                        </Pressable>
+                      )}
                     </View>
                   </View>
                 );
@@ -280,6 +308,44 @@ export default function PlanEditorScreen({ route, navigation }) {
         </Pressable>
       </Modal>
 
+      <Modal visible={!!clearDay} transparent animationType="fade" onRequestClose={() => setClearDay(null)}>
+        <Pressable style={styles.menuOverlay} onPress={() => setClearDay(null)}>
+          <View style={styles.menuCard}>
+            {clearDay && (() => {
+              const inWeek = items.filter((item) => item.settimana === clearDay.settimana && item.giorno === clearDay.giorno).length;
+              const inAll = items.filter((item) => item.giorno === clearDay.giorno).length;
+              const dayName = DAY_NAMES[clearDay.giorno - 1];
+              return (
+                <>
+                  <Text style={typography.h3}>Elimina il giorno</Text>
+                  <Text style={[typography.caption, { marginBottom: spacing.sm }]}>{dayName} · settimana {clearDay.settimana} · vale quando salvi il piano</Text>
+                  <Pressable style={styles.menuRow} onPress={() => clearDayItems(false)}>
+                    <Ionicons name="calendar-outline" size={20} color={colors.danger} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.menuTitle, { color: colors.danger }]}>Solo nella settimana {clearDay.settimana}</Text>
+                      <Text style={styles.menuHint}>Tolgo {inWeek} allenament{inWeek === 1 ? 'o' : 'i'} di {dayName.toLowerCase()}</Text>
+                    </View>
+                  </Pressable>
+                  {inAll > inWeek && (
+                    <Pressable style={styles.menuRow} onPress={() => clearDayItems(true)}>
+                      <Ionicons name="albums-outline" size={20} color={colors.danger} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.menuTitle, { color: colors.danger }]}>Il {dayName.toLowerCase()} di tutte le settimane</Text>
+                        <Text style={styles.menuHint}>Tolgo {inAll} allenamenti in tutto il piano</Text>
+                      </View>
+                    </Pressable>
+                  )}
+                  <Pressable style={styles.menuRow} onPress={() => setClearDay(null)}>
+                    <Ionicons name="close" size={20} color={colors.textMuted} />
+                    <View style={{ flex: 1 }}><Text style={styles.menuTitle}>Annulla</Text></View>
+                  </Pressable>
+                </>
+              );
+            })()}
+          </View>
+        </Pressable>
+      </Modal>
+
       <Modal visible={!!picker} transparent animationType="slide" onRequestClose={() => setPicker(null)}>
         <View style={styles.overlay}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setPicker(null)} />
@@ -327,6 +393,7 @@ const styles = StyleSheet.create({
   itemText: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
   itemChipSolo: { borderStyle: 'dashed' },
   soloNote: { fontSize: 12, color: colors.textMuted, marginBottom: spacing.xs },
+  clearChip: { width: 28, height: 24, borderRadius: radius.pill, borderWidth: 1, borderColor: '#FCA5A5', alignItems: 'center', justifyContent: 'center' },
   addChip: { width: 28, height: 24, borderRadius: radius.pill, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
   footer: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', gap: spacing.sm, padding: spacing.md, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border },
   cancel: { flex: 1, alignItems: 'center', padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },

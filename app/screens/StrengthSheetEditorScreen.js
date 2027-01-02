@@ -66,6 +66,15 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
   // in modifica: giorno nuovo (senza schedaid) aggiunto in coda, con la data del primo allenamento se la scheda non e' automatica
   const addEditDay = () => setGiorni((current) => (current.length >= 7 ? current : [...current, { ...createDay(current.length, ''), nomeGiorno: `Giorno ${current.length + 1} (nuovo)` }]));
   const removeNewDay = (index) => setGiorni((current) => current.filter((day, i) => i !== index || day.schedaid));
+  // giorno gia' salvato: segnato da togliere, sparisce al salvataggio (con i suoi allenamenti da fare)
+  const savedLeft = (list) => list.filter((day) => day.schedaid && !day.rimosso).length;
+  const toggleRemoveSaved = (index) => setGiorni((current) => {
+    const day = current[index];
+    if (!day?.rimosso && savedLeft(current) <= 1) return current;
+    return current.map((item, i) => (i === index ? { ...item, rimosso: !item.rimosso } : item));
+  });
+  // scheda nuova o della libreria: il giorno si toglie subito
+  const removeDay = (index) => setGiorni((current) => (current.length <= 1 ? current : current.filter((_, i) => i !== index).map((day, i) => ({ ...day, index: i, ...(i === 0 ? { daysAfter: 0 } : {}) }))));
   // Libreria: templateMode = modifica/creazione di una scheda salvata in libreria (senza date ne' atleta);
   // fromLibrary = nuova scheda per l'atleta partendo da una scheda della libreria
   const templateMode = !!route.params?.templateMode;
@@ -78,7 +87,7 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
       schedaid: day.schedaid, nomeGiorno: day.nome, data: '', daysAfter: 0, note: day.note || '', index,
       tipo: TEMPLATE_DAYS[day.tipo] && day.cardio ? day.tipo : 'forza', cardio: TEMPLATE_DAYS[day.tipo] ? day.cardio || null : null,
       esercizi: day.esercizi.map((exercise) => newExercise({
-        esercizioid: exercise.esercizioid, nome: exercise.nome || '', serie: exercise.serie ?? '', ripetizioni: exercise.ripetizioni ?? '',
+        esercizioid: exercise.esercizioid, nome: exercise.nome || '', orig: exercise.nome || '', serie: exercise.serie ?? '', ripetizioni: exercise.ripetizioni ?? '',
         recupero: exercise.recupero ?? '', descrizione: exercise.descrizione ?? '', note: exercise.note ?? '', videoUrl: exercise.legacy_video_url || null, superserie: exercise.superserie || null, riscaldamento: exercise.riscaldamento === true,
       })),
     }))
@@ -88,7 +97,7 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         tipo: TEMPLATE_DAYS[day.tipo] && day.cardioTemplateId ? day.tipo : 'forza',
         cardio: TEMPLATE_DAYS[day.tipo] && day.cardioTemplateId ? { ...(day.cardio || {}), templateid: day.cardioTemplateId } : null,
         esercizi: (day.esercizi?.length ? day.esercizi : [{}]).map((exercise) => newExercise({
-          nome: exercise.nome || '', serie: exercise.serie ?? '', ripetizioni: exercise.ripetizioni ?? '', recupero: exercise.recupero ?? '',
+          nome: exercise.nome || '', orig: exercise.nome || '', serie: exercise.serie ?? '', ripetizioni: exercise.ripetizioni ?? '', recupero: exercise.recupero ?? '',
           descrizione: exercise.descrizione ?? '', note: exercise.note ?? '', videoUrl: exercise.videoUrl || null, superserie: exercise.superserie || null, riscaldamento: exercise.riscaldamento === true,
         })),
       }))
@@ -201,8 +210,37 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
   }, []));
   const dayPayload = (day) => (TEMPLATE_DAYS[day.tipo]
     ? { tipo: day.tipo, cardioTemplateId: day.cardio?.templateid || null, esercizi: [] }
-    : { tipo: 'forza', cardioTemplateId: null, esercizi: normalizeSupersets(day.esercizi.filter((exercise) => exercise.nome.trim())).map(({ key, ...exercise }) => exercise) });
-  const missingCardio = () => giorni.some((day) => TEMPLATE_DAYS[day.tipo] && !day.cardio?.templateid);
+    : { tipo: 'forza', cardioTemplateId: null, esercizi: normalizeSupersets(day.esercizi.filter((exercise) => exercise.nome.trim())).map(({ key, orig, ...exercise }) => exercise) });
+  const missingCardio = (days = giorni) => days.some((day) => !day.rimosso && TEMPLATE_DAYS[day.tipo] && !day.cardio?.templateid);
+  // ---- esercizio cambiato: solo in quel giorno o in tutta la scheda ----
+  const exKey = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const [renamePrompt, setRenamePrompt] = useState(null); // { list: [{ dayIndex, exerciseIndex, da, a, altrove: [nomi giorni], tutti }] }
+  const findRenames = (days) => {
+    const list = [];
+    days.forEach((day, dayIndex) => {
+      if (day.rimosso || TEMPLATE_DAYS[day.tipo]) return;
+      day.esercizi.forEach((exercise, exerciseIndex) => {
+        if (!exercise.orig || !exercise.nome.trim() || exKey(exercise.orig) === exKey(exercise.nome)) return;
+        const altrove = days
+          .map((other, otherIndex) => ({ other, otherIndex }))
+          .filter(({ other, otherIndex }) => otherIndex !== dayIndex && !other.rimosso && !TEMPLATE_DAYS[other.tipo] && other.esercizi.some((item) => exKey(item.nome) === exKey(exercise.orig)))
+          .map(({ other, otherIndex }) => other.nomeGiorno || `Giorno ${otherIndex + 1}`);
+        if (altrove.length && !list.some((item) => exKey(item.da) === exKey(exercise.orig) && exKey(item.a) === exKey(exercise.nome))) {
+          list.push({ dayIndex, exerciseIndex, da: exercise.orig, a: exercise.nome.trim(), giorno: day.nomeGiorno || `Giorno ${dayIndex + 1}`, altrove, tutti: false });
+        }
+      });
+    });
+    return list;
+  };
+  // applica le scelte: "tutta la scheda" cambia il nome anche negli altri giorni; poi non si chiede piu'
+  const applyRenames = (days, list) => days.map((day) => ({
+    ...day,
+    esercizi: day.esercizi.map((exercise) => {
+      const pair = list.find((item) => item.tutti && exKey(item.da) === exKey(exercise.nome) && !day.rimosso && !TEMPLATE_DAYS[day.tipo]);
+      const nome = pair ? pair.a : exercise.nome;
+      return { ...exercise, nome, orig: nome, videoUrl: pair ? null : exercise.videoUrl };
+    }),
+  }));
 
   const addExercise = (dayIndex) => setGiorni((current) => current.map((day, i) => i === dayIndex ? { ...day, esercizi: [...day.esercizi, newExercise()] } : day));
   const removeExercise = (dayIndex, exerciseIndex) => setGiorni((current) => current.map((day, i) => i === dayIndex ? { ...day, esercizi: normalizeSupersets(day.esercizi.filter((_, j) => j !== exerciseIndex)) } : day));
@@ -241,11 +279,11 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
     setExerciseSearch({ dayIndex: null, exerciseIndex: null, query: '', results: [] });
   };
   const preview = useMemo(() => (auto ? autoSchedule(datainizio, datafine, weekdays, giorni.length) : []), [auto, datainizio, datafine, weekdays, giorni.length]);
-  const saveEdit = async () => {
+  const saveEdit = async (days) => {
     if (!nome.trim() || !datafine) return Alert.alert('Errore', 'Inserisci nome e data di scadenza');
-    if (missingCardio()) return Alert.alert('Errore', 'Scegli l\'allenamento di ogni giorno cardio o funzionale');
+    if (missingCardio(days)) return Alert.alert('Errore', 'Scegli l\'allenamento di ogni giorno cardio o funzionale');
     if (datainizio && datafine < datainizio) return Alert.alert('Errore', 'La data scadenza deve essere successiva alla data inizio');
-    if (!editAuto && giorni.some((day) => !day.schedaid && !day.data)) return Alert.alert('Errore', 'Indica la data del primo allenamento per ogni giorno nuovo');
+    if (!editAuto && days.some((day) => !day.schedaid && !day.data)) return Alert.alert('Errore', 'Indica la data del primo allenamento per ogni giorno nuovo');
     setSaving(true);
     try {
       const { data } = await api.put('/calendar/strength-sheets', {
@@ -253,12 +291,13 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         nome: nome.trim(),
         datafine,
         // giorni aggiunti in modifica (senza schedaid)
-        nuoviGiorni: giorni.filter((day) => !day.schedaid).map((day) => ({
+        rimuoviGiorni: days.filter((day) => day.schedaid && day.rimosso).map((day) => day.schedaid),
+        nuoviGiorni: days.filter((day) => !day.schedaid).map((day) => ({
           data: day.data || null,
           note: day.note,
           ...dayPayload(day),
         })),
-        giorni: giorni.filter((day) => day.schedaid).map((day) => ({
+        giorni: days.filter((day) => day.schedaid && !day.rimosso).map((day) => ({
           schedaid: day.schedaid,
           note: day.note,
           ...dayPayload(day),
@@ -273,14 +312,14 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
     }
   };
   // scheda della libreria: solo nome, giornate ed esercizi
-  const saveTemplate = async () => {
+  const saveTemplate = async (days) => {
     if (!nome.trim()) return Alert.alert('Errore', 'Dai un nome alla scheda');
-    if (missingCardio()) return Alert.alert('Errore', 'Scegli l\'allenamento di ogni giorno cardio o funzionale');
+    if (missingCardio(days)) return Alert.alert('Errore', 'Scegli l\'allenamento di ogni giorno cardio o funzionale');
     setSaving(true);
     try {
       const body = {
         nome: nome.trim(),
-        giorni: giorni.map((day, index) => ({
+        giorni: days.map((day, index) => ({
           nome: day.nomeGiorno || `Giorno ${index + 1}`,
           note: day.note,
           ...dayPayload(day),
@@ -296,16 +335,22 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
       setSaving(false);
     }
   };
-  const save = async () => {
-    if (templateMode) return saveTemplate();
-    if (isEdit) return saveEdit();
-    if (!nome.trim() || !datainizio || !datafine || (!auto && !giorni.some((day) => day.data))) return Alert.alert('Errore', 'Inserisci nome scheda, data inizio e data scadenza');
+  const save = async (daysArg) => {
+    const days = daysArg || giorni;
+    if (!daysArg) {
+      const renames = findRenames(days);
+      if (renames.length) { setRenamePrompt({ list: renames, days }); return; }
+    }
+    if (daysArg) setGiorni(days);
+    if (templateMode) return saveTemplate(days);
+    if (isEdit) return saveEdit(days);
+    if (!nome.trim() || !datainizio || !datafine || (!auto && !days.some((day) => day.data))) return Alert.alert('Errore', 'Inserisci nome scheda, data inizio e data scadenza');
     if (auto && !weekdays.length) return Alert.alert('Errore', 'Scegli i giorni della settimana in cui l\'atleta si allena');
     if (datafine < datainizio) return Alert.alert('Errore', 'La data scadenza deve essere successiva alla data inizio');
-    if (missingCardio()) return Alert.alert('Errore', 'Scegli l\'allenamento di ogni giorno cardio o funzionale');
+    if (missingCardio(days)) return Alert.alert('Errore', 'Scegli l\'allenamento di ogni giorno cardio o funzionale');
     setSaving(true);
     try {
-      const payloadDays = giorni.map(({ cardio, ...day }) => ({ ...day, ...dayPayload({ ...day, cardio }) }));
+      const payloadDays = days.map(({ cardio, ...day }) => ({ ...day, ...dayPayload({ ...day, cardio }) }));
       const { data } = await api.post('/calendar/strength-sheets', { utenteId: targetUserId, nome: nome.trim(), dataInizio: datainizio, datafine, giorni: payloadDays, ...(auto ? { programmazione: 'auto', giorniSettimana: weekdays } : {}) });
       if (auto) Alert.alert('Scheda creata', `${data?.occorrenze || 0} allenamenti inseriti in calendario sui giorni scelti.`);
       navigation.goBack();
@@ -363,13 +408,29 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         <View style={{ flex: 1 }}>
           <Text style={typography.h2}>{day.nomeGiorno || `Giorno ${dayIndex + 1}`}</Text>
           {(() => {
-            if (TEMPLATE_DAYS[day.tipo]) return null;
+            if (TEMPLATE_DAYS[day.tipo] || day.rimosso) return null;
             const seconds = strengthSeconds(day.esercizi);
             return seconds > 0 ? <Text style={styles.durationHint}>⏱ Durata stimata ~{Math.max(5, Math.round(seconds / 300) * 5)} min (serie × lavoro + recupero)</Text> : null;
           })()}
         </View>
         {isEdit && !day.schedaid && <Pressable onPress={() => removeNewDay(dayIndex)} hitSlop={8} accessibilityLabel="Togli il giorno nuovo"><Ionicons name="close-circle-outline" size={22} color={colors.danger} /></Pressable>}
+        {isEdit && !!day.schedaid && !day.rimosso && savedLeft(giorni) > 1 && (
+          <Pressable onPress={() => toggleRemoveSaved(dayIndex)} hitSlop={8} style={styles.removeDayBtn} accessibilityLabel={`Elimina ${day.nomeGiorno || `Giorno ${dayIndex + 1}`}`}>
+            <Ionicons name="trash-outline" size={16} color={colors.danger} /><Text style={styles.removeDayText}>Elimina giorno</Text>
+          </Pressable>
+        )}
+        {!isEdit && giorni.length > 1 && (
+          <Pressable onPress={() => removeDay(dayIndex)} hitSlop={8} style={styles.removeDayBtn} accessibilityLabel={`Elimina ${day.nomeGiorno || `Giorno ${dayIndex + 1}`}`}>
+            <Ionicons name="trash-outline" size={16} color={colors.danger} /><Text style={styles.removeDayText}>Elimina giorno</Text>
+          </Pressable>
+        )}
       </View>
+      {day.rimosso ? (
+        <View style={styles.removedBox}>
+          <Text style={styles.removedText}>Questo giorno verrà tolto dalla scheda quando salvi: spariscono i suoi allenamenti da fare da oggi in poi{editAuto ? ' e il calendario viene riprogrammato con i giorni rimasti' : ''}. Quelli già svolti restano nel calendario.</Text>
+          <Pressable onPress={() => toggleRemoveSaved(dayIndex)} style={styles.cardioBtn} accessibilityLabel="Tieni il giorno"><Text style={styles.cardioBtnText}>Tienilo</Text></Pressable>
+        </View>
+      ) : <>
       {isEdit && !day.schedaid && (editAuto
         ? <Text style={styles.editHint}>Giorno nuovo: dal primo allenamento in programma dopo oggi il calendario viene riprogrammato con tutti i giorni della scheda sui giorni della settimana scelti.</Text>
         : <><Text style={styles.label}>Primo allenamento di questo giorno</Text><DateField value={day.data} onChange={(value) => updateDay(dayIndex, 'data', value)} /><Text style={styles.editHint}>Poi si ripete ogni settimana fino alla scadenza della scheda.</Text></>)}
@@ -451,6 +512,7 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
       />
 <Pressable style={styles.addExerciseBtn} onPress={() => addExercise(dayIndex)}><Text style={styles.addExerciseText}>+ Aggiungi esercizio</Text></Pressable>
       </>}
+      </>}
     </View>)}
     {isEdit && giorni.length < 7 && <Pressable style={styles.addDay} onPress={addEditDay}><Text style={styles.addDayText}>+ Aggiungi giorno ({giorni.length}/7)</Text></Pressable>}
     {!isEdit && giorni.length < 7 && <Pressable style={styles.addDay} onPress={addDay}><Text style={styles.addDayText}>+ Aggiungi giorno ({giorni.length}/7)</Text></Pressable>}
@@ -482,7 +544,37 @@ export default function StrengthSheetEditorScreen({ route, navigation }) {
         </View>
       </View>
     </Modal>
-    <View style={styles.actions}><Pressable style={styles.cancel} onPress={() => navigation.goBack()} disabled={saving}><Text>Annulla</Text></Pressable><Pressable style={styles.save} onPress={save} disabled={saving}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{templateMode ? 'Salva in libreria' : isEdit ? 'Salva modifiche' : 'Salva scheda'}</Text>}</Pressable></View>
+    <Modal visible={!!renamePrompt} transparent animationType="fade" onRequestClose={() => setRenamePrompt(null)}>
+      <View style={styles.renameOverlay}>
+        <View style={styles.renameCard}>
+          <Text style={typography.h2}>Esercizio cambiato</Text>
+          <Text style={styles.cardioMeta}>Lo cambio solo in quel giorno o in tutta la scheda?</Text>
+          <ScrollView style={{ maxHeight: 360 }}>
+            {(renamePrompt?.list || []).map((item, index) => (
+              <View key={`${item.da}-${index}`} style={styles.renameRow}>
+                <Text style={styles.renameTitle}>{item.da} → {item.a}</Text>
+                <Text style={styles.cardioMeta}>Cambiato nel {item.giorno} · c'è anche in: {item.altrove.join(', ')}</Text>
+                <View style={styles.renameChoices}>
+                  {[[false, `Solo nel ${item.giorno}`], [true, 'In tutta la scheda']].map(([value, label]) => (
+                    <Pressable key={label} style={[styles.typeOption, item.tutti === value && styles.typeOptionActive]} accessibilityRole="radio" accessibilityState={{ checked: item.tutti === value }}
+                      onPress={() => setRenamePrompt((current) => ({ ...current, list: current.list.map((row, i) => (i === index ? { ...row, tutti: value } : row)) }))}>
+                      <Text style={[styles.typeOptionText, item.tutti === value && styles.typeOptionTextActive]}>{label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+          <View style={styles.actions}>
+            <Pressable style={styles.cancel} onPress={() => setRenamePrompt(null)}><Text>Annulla</Text></Pressable>
+            <Pressable style={styles.save} onPress={() => { const prompt = renamePrompt; setRenamePrompt(null); save(applyRenames(prompt.days, prompt.list)); }}>
+              <Text style={styles.saveText}>{templateMode ? 'Salva in libreria' : isEdit ? 'Salva modifiche' : 'Salva scheda'}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+    <View style={styles.actions}><Pressable style={styles.cancel} onPress={() => navigation.goBack()} disabled={saving}><Text>Annulla</Text></Pressable><Pressable style={styles.save} onPress={() => save()} disabled={saving}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{templateMode ? 'Salva in libreria' : isEdit ? 'Salva modifiche' : 'Salva scheda'}</Text>}</Pressable></View>
   </ScrollView>;
 }
 
@@ -506,4 +598,13 @@ const styles = StyleSheet.create({
   pickDot: { width: 10, height: 10, borderRadius: 5 },
   pickName: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },
   dayTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  removeDayBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4, paddingHorizontal: 8, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.danger },
+  removeDayText: { color: colors.danger, fontWeight: '700', fontSize: 12 },
+  removedBox: { marginTop: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: '#FEF2F2', gap: spacing.sm, alignItems: 'flex-start' },
+  removedText: { fontSize: 13, color: colors.text, lineHeight: 19 },
+  renameOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: spacing.lg },
+  renameCard: { width: '100%', maxWidth: 480, backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.xs },
+  renameRow: { paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, gap: 4 },
+  renameTitle: { fontSize: 15, fontWeight: '800', color: colors.text },
+  renameChoices: { flexDirection: 'row', gap: spacing.sm, marginTop: 4 },
   durationHint: { fontSize: 13, color: colors.primary, fontWeight: '700', marginTop: 2 }, warmupRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 4, marginBottom: spacing.xs }, warmupLabel: { fontSize: 13, fontWeight: '700', color: colors.text }, warmupHint: { ...typography.caption, fontSize: 11 }, ssBadge: { alignSelf: 'flex-start', color: '#fff', backgroundColor: SUPERSET_COLOR, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, fontSize: 11, fontWeight: '800', marginBottom: 4, overflow: 'hidden' }, ssToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderWidth: 1, borderColor: SUPERSET_COLOR, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, marginTop: 2 }, ssToggleOn: { backgroundColor: SUPERSET_COLOR }, ssToggleText: { color: SUPERSET_COLOR, fontWeight: '700', fontSize: 12 }, ssToggleTextOn: { color: '#fff' }, addExerciseBtn: { marginTop: spacing.sm, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.primary, borderRadius: radius.md, paddingVertical: spacing.md, alignItems: 'center', backgroundColor: colors.primaryLight },   addExerciseText: { color: colors.primary, fontWeight: '800', fontSize: 15 },  editHint: { ...typography.caption, marginTop: spacing.xs, color: colors.primary }, dragHint: { ...typography.caption, marginTop: spacing.sm }, exerciseRow: { flexDirection: 'row', gap: spacing.xs, alignItems: 'flex-start' }, exerciseDragging: { borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.primaryLight }, exerciseTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs }, exerciseNumber: { width: 20, fontWeight: '800', color: colors.primary, textAlign: 'center' }, removeBtn: { padding: 6 }, autoCard: { marginTop: spacing.lg, backgroundColor: colors.primaryLight, borderRadius: radius.md, padding: spacing.md }, autoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, autoTitle: { fontSize: 15, fontWeight: '800', color: colors.primary }, autoHint: { ...typography.caption, marginTop: 4 }, weekdays: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: spacing.sm }, weekday: { borderWidth: 1, borderColor: colors.primary, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surface }, weekdayActive: { backgroundColor: colors.primary }, weekdayText: { color: colors.primary, fontWeight: '700' }, weekdayTextActive: { color: '#fff' }, preview: { marginTop: spacing.sm, backgroundColor: colors.surface, borderRadius: radius.sm, padding: spacing.sm }, previewTitle: { fontSize: 12, fontWeight: '800', color: colors.text, marginBottom: 4 }, previewRow: { fontSize: 12, color: colors.textMuted, textTransform: 'capitalize' }, screen: { flex: 1, backgroundColor: colors.bg }, content: { padding: spacing.lg, paddingBottom: spacing.xxl }, label: { ...typography.caption, marginTop: spacing.md, marginBottom: spacing.xs }, input: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, backgroundColor: colors.surface, marginBottom: spacing.xs }, dayCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, marginTop: spacing.lg }, exercise: { backgroundColor: colors.surfaceAlt, padding: spacing.sm, borderRadius: radius.sm, marginTop: spacing.sm }, suggestion: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: spacing.sm }, suggestionText: { color: colors.text, fontWeight: '600' }, row: { flexDirection: 'row', gap: spacing.xs }, small: { flex: 1, minWidth: 64 }, medium: { flex: 2, minWidth: 0 }, addLink: { color: colors.primary, fontWeight: '700', marginTop: spacing.sm }, addDay: { borderWidth: 1, borderStyle: 'dashed', borderColor: colors.primary, borderRadius: radius.md, padding: spacing.md, alignItems: 'center', marginTop: spacing.lg }, addDayText: { color: colors.primary, fontWeight: '700' }, actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xl }, cancel: { flex: 1, backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: spacing.md, alignItems: 'center' }, save: { flex: 1, backgroundColor: colors.primary, borderRadius: radius.md, padding: spacing.md, alignItems: 'center' }, saveText: { color: '#fff', fontWeight: '700' } });

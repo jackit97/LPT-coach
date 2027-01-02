@@ -420,6 +420,47 @@ async function duplicatePlanCopies(sql, coachId, ids) {
   return new Map(map.map((row) => [row.old, row.new]));
 }
 
+// POST /workouts/templates/replace-exercise { templateIds, da, a, planId?, copia? }
+// Cambio di un esercizio negli allenamenti di forza di un piano (editor del piano). Gli allenamenti della libreria
+// non si toccano: se ne fa una versione "solo piano"; le versioni "solo piano" di questo piano si cambiano
+// direttamente (copia: true = sempre una versione nuova). Ritorna le sostituzioni da fare negli elementi del piano.
+app.post('/templates/replace-exercise', async (c) => {
+  const user = c.get('user');
+  const sql = db(c.env);
+  const body = await c.req.json().catch(() => ({}));
+  const da = String(body.da || '').trim();
+  const a = String(body.a || '').trim().slice(0, 100);
+  const key = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!da || !a || key(da) === key(a)) return c.json({ message: 'Indica l\'esercizio da cambiare e quello nuovo' }, 400);
+  const ids = [...new Set((Array.isArray(body.templateIds) ? body.templateIds : []).map(Number).filter(Boolean))].slice(0, 200);
+  if (!ids.length) return c.json({ sostituiti: 0, copie: [], templates: [] });
+  const planId = Number(body.planId) || null;
+  const templates = await sql`
+    SELECT t.templateid, t.solo_piano, t.tipo,
+           EXISTS (SELECT 1 FROM library_plan_items i WHERE i.templateid = t.templateid AND i.plan_id IS DISTINCT FROM ${planId}::int) AS altri_piani
+    FROM workouttemplates t
+    WHERE t.templateid = ANY(${ids}) AND t.ptuserid = ${user.userId} AND COALESCE(t.tipo, 'forza') NOT IN ('endurance', 'funzionale')
+      AND EXISTS (
+        SELECT 1 FROM workouttemplateexercises e
+        WHERE e.templateid = t.templateid AND lower(regexp_replace(trim(e.nomeesercizio), '\\s+', ' ', 'g')) = ${key(da)}
+      )
+  `;
+  if (!templates.length) return c.json({ sostituiti: 0, copie: [], templates: [] });
+  const inPlace = templates.filter((t) => t.solo_piano && !body.copia && !t.altri_piani).map((t) => t.templateid);
+  const copyOf = await duplicatePlanCopies(sql, user.userId, templates.filter((t) => !inPlace.includes(t.templateid)).map((t) => t.templateid));
+  const finalIds = [...inPlace, ...copyOf.values()];
+  await sql`
+    UPDATE workouttemplateexercises SET nomeesercizio = ${a}, videourl = NULL
+    WHERE templateid = ANY(${finalIds}) AND lower(regexp_replace(trim(nomeesercizio), '\\s+', ' ', 'g')) = ${key(da)}
+  `;
+  const info = await sql`SELECT templateid, nometemplate, tipo, solo_piano FROM workouttemplates WHERE templateid = ANY(${finalIds})`;
+  return c.json({
+    sostituiti: templates.length,
+    copie: [...copyOf.entries()].map(([oldId, newId]) => ({ da: oldId, a: newId })),
+    templates: info,
+  });
+});
+
 // POST /workouts/plans/:id/duplicate — copia di un piano della libreria (stessi allenamenti negli stessi giorni)
 app.post('/plans/:id{[0-9]+}/duplicate', async (c) => {
   const user = c.get('user');
